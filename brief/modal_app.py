@@ -102,14 +102,16 @@ def smoke_train(n_rows: int = 64, eval_limit: int = 24) -> list[dict]:
 
 @app.local_entrypoint()
 def baseline(set: str = "eval_dev", seeds: str = "0,1,2", thinking: str = "on", effort: str = "none",
-             limit: int = 0, batch_size: int = 16, max_new_tokens: int = 4096, adapter: str = "",
+             limit: int = 0, batch_size: int = 16, max_new_tokens: int = 0, adapter: str = "",
              fresh_seed: int = -1) -> None:
     argv = ["--model", MODEL, "--set", set, "--seeds", *seeds.split(","), "--thinking", thinking,
-            "--effort", effort, "--batch-size", str(batch_size), "--max-new-tokens", str(max_new_tokens)]
+            "--effort", effort, "--batch-size", str(batch_size)]
     if effort != "none":
         argv += ["--chat-template", "jinja-templates/gemma4/gemma4-reasoning-effort.jinja"]
     if limit:
         argv += ["--limit", str(limit)]
+    if max_new_tokens:
+        argv += ["--max-new-tokens", str(max_new_tokens)]
     if adapter:
         argv += ["--adapter", adapter]
     if fresh_seed >= 0:

@@ -10,6 +10,23 @@ _ANSWER = re.compile(r"answer\s*:\s*(.+)", re.IGNORECASE)
 _NUMBER = re.compile(r"^-?\d[\d,]*(?:\.\d+)?")
 
 
+def split_completion(ids: list[int], eos_ids: set[int], open_id: int | None,
+                     close_id: int | None) -> tuple[list[int], list[int], bool]:
+    """One generated row as ``(reasoning ids, visible ids, truncated)``. The row ends before its first end
+    token, and is truncated when it has none. Reasoning runs through the first ``close_id``. A row that opens
+    its reasoning with ``open_id`` and never closes it is all reasoning, so a draft answer inside an
+    unfinished thought is never read as the reply."""
+    end = next((k for k, t in enumerate(ids) if t in eos_ids), None)
+    body = ids if end is None else ids[:end]
+    if close_id in body:
+        cut = body.index(close_id) + 1
+    elif body and body[0] == open_id:
+        cut = len(body)
+    else:
+        cut = 0
+    return body[:cut], body[cut:], end is None
+
+
 def extract_answer(text: str) -> str | None:
     """The value on the last ``Answer:`` line of the visible reply, or None when there is none."""
     found = _ANSWER.findall(text)

@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from brief.build_sets import build  # noqa: E402
-from brief.scoring import BUDGETS, extract_answer, is_correct, summarize  # noqa: E402
+from brief.scoring import BUDGETS, extract_answer, is_correct, split_completion, summarize  # noqa: E402
 from brief.tasks import EVAL_FAMILIES, FAMILIES, LEVELS, TRAIN_FAMILIES, _clue_holds, logic_order, make_items  # noqa: E402
 
 
@@ -94,3 +94,17 @@ def test_budget_metric():
     assert s["acc_at"][64] == 0.25 and s["acc_at"][512] == 0.25 and s["acc_at"][1024] == 0.5 and s["acc_at"][2048] == 0.5
     assert abs(s["budget_avg_acc"] - sum(s["acc_at"].values()) / len(BUDGETS)) < 1e-12
     assert s["by_family"]["a"]["accuracy"] == 1.0
+
+
+def test_split_completion_keeps_unfinished_reasoning_out_of_the_reply():
+    eos, opened, closed = {1, 2}, 7, 8
+    # closed reasoning, then a reply, then the end token and padding
+    assert split_completion([7, 5, 5, 8, 9, 9, 1, 0, 0], eos, opened, closed) == ([7, 5, 5, 8], [9, 9], False)
+    # reasoning that never closes is all reasoning, and the row is truncated
+    assert split_completion([7, 5, 5, 5], eos, opened, closed) == ([7, 5, 5, 5], [], True)
+    # no reasoning at all: thinking off
+    assert split_completion([9, 9, 2], eos, opened, closed) == ([], [9, 9], False)
+    # a reply cut at the cap keeps its text and is marked truncated
+    assert split_completion([7, 8, 9, 9], eos, opened, closed) == ([7, 8], [9, 9], True)
+    # a tokenizer without the channel tokens
+    assert split_completion([9, 9, 1], eos, None, None) == ([], [9, 9], False)

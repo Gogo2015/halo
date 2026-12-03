@@ -20,12 +20,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from brief.scoring import across_seeds, extract_answer, is_correct, summarize  # noqa: E402
+from brief.scoring import BUDGETS, across_seeds, extract_answer, is_correct, split_completion, summarize  # noqa: E402
 from brief.tasks import EVAL_FAMILIES, TRAIN_FAMILIES, make_items  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 SAMPLING = {"do_sample": True, "temperature": 1.0, "top_p": 0.95, "top_k": 64}
-THOUGHT_CLOSE = "<channel|>"  # Gemma 4 closes its reasoning channel with this token
+THOUGHT_OPEN, THOUGHT_CLOSE = "<|channel>", "<channel|>"  # Gemma 4 opens and closes its reasoning channel with these
 
 
 def load_items(args) -> list[dict]:
@@ -61,12 +61,17 @@ class HFBackend:
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
+        from halo.model_loading.finalization import finalize_loaded_model
+
         self.torch, self.args = torch, args
         self.tok = AutoTokenizer.from_pretrained(args.model)
         self.tok.padding_side = "left"
         if args.chat_template:
             self.tok.chat_template = Path(args.chat_template).read_text()
         self.model = AutoModelForCausalLM.from_pretrained(args.model, dtype=torch.bfloat16, device_map="auto")
+        # Halo's rule for any load that reaches a forward: recompute the non-persistent buffers (RoPE tables,
+        # Gemma's embed_scale) in fp32, as its training loads do.
+        finalize_loaded_model(self.model)
         if args.adapter:
             from peft import PeftModel
 
@@ -74,8 +79,9 @@ class HFBackend:
         self.model.eval()
         eos = self.model.generation_config.eos_token_id
         self.eos_ids = set(eos if isinstance(eos, list) else [eos])
-        close = self.tok.convert_tokens_to_ids(THOUGHT_CLOSE)
-        self.close_id = close if isinstance(close, int) and close != self.tok.unk_token_id else None
+        self.open_id, self.close_id = (
+            t if isinstance(t, int) and t != self.tok.unk_token_id else None
+            for t in map(self.tok.convert_tokens_to_ids, (THOUGHT_OPEN, THOUGHT_CLOSE)))
 
     def render(self, item) -> str:
         kwargs = {"enable_thinking": self.args.thinking == "on"}
@@ -93,15 +99,18 @@ class HFBackend:
             idx = order[start : start + self.args.batch_size]
             enc = self.tok([self.render(items[i]) for i in idx], return_tensors="pt", padding=True,
                            add_special_tokens=False).to(self.model.device)
+            began = time.time()
             with torch.inference_mode():
                 out = self.model.generate(**enc, max_new_tokens=max_new_tokens, **SAMPLING)
+            steps = out.shape[1] - enc["input_ids"].shape[1]
+            print(f"seed {seed} rows {start + len(idx)}/{len(order)}: {steps} steps in {time.time() - began:.0f}s, "
+                  f"peak {torch.cuda.max_memory_allocated() / 2**30:.1f} GiB", file=sys.stderr, flush=True)
             for row, i in zip(out[:, enc["input_ids"].shape[1]:].tolist(), idx, strict=True):
-                end = next((k for k, t in enumerate(row) if t in self.eos_ids), None)
-                ids = row if end is None else row[:end]
-                cut = ids.index(self.close_id) + 1 if self.close_id in ids else 0
-                results[i] = {"text": self.tok.decode(ids[cut:], skip_special_tokens=True),
-                              "reasoning": self.tok.decode(ids[:cut], skip_special_tokens=True),
-                              "completion_tokens": len(ids), "thinking_tokens": cut, "truncated": end is None}
+                thought, visible, truncated = split_completion(row, self.eos_ids, self.open_id, self.close_id)
+                results[i] = {"text": self.tok.decode(visible, skip_special_tokens=True),
+                              "reasoning": self.tok.decode(thought, skip_special_tokens=True),
+                              "completion_tokens": len(thought) + len(visible), "thinking_tokens": len(thought),
+                              "truncated": truncated}
         return results
 
 
@@ -118,7 +127,9 @@ def main() -> None:
     ap.add_argument("--effort", default="none", choices=["none", "low", "medium", "high"],
                     help="reasoning-effort line; needs a chat template that renders one")
     ap.add_argument("--chat-template", default=None, help="jinja file to use instead of the model's own template")
-    ap.add_argument("--max-new-tokens", type=int, default=4096)
+    ap.add_argument("--max-new-tokens", type=int, default=max(BUDGETS) + 1,
+                    help="generation cap. The default is one past the largest budget: room for the end token of a "
+                         "reply that uses the whole budget, and no metric reads anything longer")
     ap.add_argument("--batch-size", type=int, default=16)
     ap.add_argument("--backend", default="hf", choices=["hf", "mock"])
     ap.add_argument("--out", default="/tmp/brief_eval", help="directory for completions and the summary")
@@ -140,7 +151,9 @@ def main() -> None:
             predicted = extract_answer(gen["text"])
             records.append({**{k: item[k] for k in ("id", "family", "level", "prompt", "answer", "answer_type")},
                             **gen, "predicted": predicted,
-                            "correct": is_correct(predicted, item["answer"], item["answer_type"])})
+                            # a reply cut at the cap never finished, whatever an earlier line of it says
+                            "correct": not gen["truncated"]
+                            and is_correct(predicted, item["answer"], item["answer_type"])})
         (out_dir / f"completions_seed{seed}.jsonl").write_text(
             "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records))
         per_seed[seed] = summarize(records)

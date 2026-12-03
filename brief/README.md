@@ -6,7 +6,31 @@ Goal: the same answers in fewer generated tokens. A local model that reasons for
 needs 200 is slow for no gain. The tuned model should keep the base model's accuracy on multi-step problems and
 spend fewer completion tokens, reasoning included.
 
-Status: eval code written and tested on CPU with a mock model. Nothing has run on a GPU. No baseline number yet.
+Status: base model scored on `eval_dev` (2026-12-03). No fine-tune yet.
+
+## Base model on eval_dev
+
+144 items, seeds 0 1 2, one H100 on Modal, Halo 1.3.0 image, batch 72, cap 2,049 tokens, temperature 1.0,
+top_p 0.95, top_k 64. Mean and sample standard deviation over the 3 seeds. Summaries are in
+`results/eval_dev/`, completions on the Modal volume `halo-runs` under `brief_eval/`.
+
+| Setting | budget_avg_acc | correct within 2,048 | cut at the cap | mean completion tokens |
+|---|---|---|---|---|
+| thinking off | 0.440 (0.005) | 0.998 (0.004) | 0.000 | 522 |
+| thinking on, `Reasoning effort: low` | 0.163 (0.010) | 0.630 (0.024) | 0.370 | 1,475 |
+| thinking on | 0.055 (0.004) | 0.276 (0.028) | 0.724 | 1,867 |
+
+- Token means for the two thinking rows are held down by the cap.
+- Every completion that finished with thinking on was correct (119 of 119, and 272 of 272 at low effort). Every
+  miss there is reasoning that ran into the cap.
+- With thinking off, 431 of 432 are correct. The eval families have no accuracy headroom for this model. The
+  only room is length: 5% of answers fit in 256 tokens and 63% in 512.
+
+```bash
+modal run brief/modal_app.py::baseline --set eval_dev --thinking off --batch-size 72
+modal run brief/modal_app.py::baseline --set eval_dev --thinking on --effort low --batch-size 72
+modal run brief/modal_app.py::baseline --set eval_dev --thinking on --batch-size 72
+```
 
 ## The eval
 
@@ -16,6 +40,9 @@ Status: eval code written and tested on CPU with a mock model. Nothing has run o
 - Scoring is exact match on the last `Answer:` line. No judge model, no API, standard library only.
 - A completion counts toward `acc_at[B]` if it is correct and took at most B tokens, reasoning included.
   The headline is `budget_avg_acc`: the mean of `acc_at[B]` over B = 64, 128, 256, 512, 1024, 2048.
+- Generation stops at 2,049 tokens, one past the largest budget, since no metric reads a longer completion.
+  A completion cut there is wrong, and reasoning that never closed is not read for an answer. So `accuracy`
+  equals `acc_at[2048]`. `--max-new-tokens` raises the cap to see what the model does with more room.
 - Fixed sets in `data/`: `eval_dev` (144, for choosing settings), `eval_test` (480, headline),
   `infamily_test` (240, train families at unseen seeds).
 - Fresh items of the same kind: `--fresh-seed <n>`.
@@ -42,5 +69,5 @@ modal run brief/modal_app.py::smoke         # 20 LoRA steps, then the eval with 
 ## Planned method
 
 Shortest-correct self-distillation. Sample several completions per training problem from the base model, keep
-the correct ones, take the shortest, and train a LoRA on those with Halo SFT. Not started: it waits on the
-baseline, which decides whether the base model wastes enough tokens for this to be worth doing.
+the correct ones, take the shortest, and train a LoRA on those with Halo SFT. Not started. The baseline above
+sets the bar: a tuned model has to beat thinking off at 0.440, so it has to be right in well under 500 tokens.
