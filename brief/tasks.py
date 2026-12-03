@@ -402,12 +402,14 @@ EVAL_FAMILIES: dict[str, Family] = {
 FAMILIES = {**TRAIN_FAMILIES, **EVAL_FAMILIES}
 
 
-def make_items(families: dict[str, Family], seed: int, per_cell: int, exclude: set[str] | None = None) -> list[dict]:
-    """``per_cell`` distinct items for each (family, level). ``exclude`` holds prompt hashes to stay clear of."""
+def make_items(families: dict[str, Family], seed: int, per_cell: int, exclude: set[str] | None = None,
+               levels: tuple[int, ...] = LEVELS) -> list[dict]:
+    """``per_cell`` distinct items for each (family, level). ``exclude`` holds prompt hashes to stay clear of.
+    ``levels`` past LEVELS make longer problems where a family's size grows with the level."""
     seen = set(exclude or ())
     items = []
     for name, fn in families.items():
-        for level in LEVELS:
+        for level in levels:
             rng = random.Random(f"{seed}:{name}:{level}")
             made = tries = 0
             while made < per_cell:

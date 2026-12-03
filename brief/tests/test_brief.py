@@ -108,3 +108,16 @@ def test_split_completion_keeps_unfinished_reasoning_out_of_the_reply():
     assert split_completion([7, 8, 9, 9], eos, opened, closed) == ([7, 8], [9, 9], True)
     # a tokenizer without the channel tokens
     assert split_completion([9, 9, 1], eos, None, None) == ([], [9, 9], False)
+
+
+def test_levels_past_the_fixed_ones_make_longer_scorable_items():
+    chains = {name: FAMILIES[name] for name in ("schedule", "grid_walk", "ledger", "seq_next")}
+    items = make_items(chains, 9, 2, levels=(4, 12))
+    assert {i["level"] for i in items} == {4, 12}
+    for name in chains:
+        short, long = ([i for i in items if i["family"] == name and i["level"] == lv] for lv in (4, 12))
+        assert all(is_correct(extract_answer(f"Answer: {i['answer']}"), i["answer"], i["answer_type"]) for i in long)
+        if name != "seq_next":  # its rule stays one line; only the index asked for grows
+            assert min(len(i["prompt"]) for i in long) > max(len(i["prompt"]) for i in short), name
+    # the default is the fixed levels, so the committed sets do not move
+    assert make_items(chains, 9, 2) == make_items(chains, 9, 2, levels=LEVELS)

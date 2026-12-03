@@ -12,6 +12,7 @@ settings are fixed here so that the base model and a tuned model are always scor
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import random
 import sys
@@ -21,7 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from brief.scoring import BUDGETS, across_seeds, extract_answer, is_correct, split_completion, summarize  # noqa: E402
-from brief.tasks import EVAL_FAMILIES, TRAIN_FAMILIES, make_items  # noqa: E402
+from brief.tasks import EVAL_FAMILIES, FAMILIES, LEVELS, TRAIN_FAMILIES, make_items  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 SAMPLING = {"do_sample": True, "temperature": 1.0, "top_p": 0.95, "top_k": 64}
@@ -31,8 +32,10 @@ THOUGHT_OPEN, THOUGHT_CLOSE = "<|channel>", "<channel|>"  # Gemma 4 opens and cl
 def load_items(args) -> list[dict]:
     if args.fresh_seed is not None:
         families = TRAIN_FAMILIES if args.set == "infamily_test" else EVAL_FAMILIES
+        if args.families:
+            families = {name: FAMILIES[name] for name in args.families}
         fixed = {json.loads(line)["hash"] for p in (HERE / "data").glob("*.jsonl") for line in p.open()}
-        items = make_items(families, args.fresh_seed, args.per_cell, exclude=fixed)
+        items = make_items(families, args.fresh_seed, args.per_cell, exclude=fixed, levels=tuple(args.levels))
     else:
         items = [json.loads(line) for line in (HERE / "data" / f"{args.set}.jsonl").open()]
     if args.limit and args.limit < len(items):  # evenly spaced, so a small debug run still spans every family
@@ -87,7 +90,8 @@ class HFBackend:
         kwargs = {"enable_thinking": self.args.thinking == "on"}
         if self.args.effort != "none":
             kwargs["reasoning_effort"] = self.args.effort
-        return self.tok.apply_chat_template([{"role": "user", "content": item["prompt"]}], tokenize=False,
+        system = [{"role": "system", "content": self.args.system_prompt}] if self.args.system_prompt else []
+        return self.tok.apply_chat_template([*system, {"role": "user", "content": item["prompt"]}], tokenize=False,
                                             add_generation_prompt=True, **kwargs)
 
     def generate(self, items, seed, max_new_tokens):
@@ -121,6 +125,10 @@ def main() -> None:
     ap.add_argument("--set", default="eval_test", choices=["eval_dev", "eval_test", "infamily_test"])
     ap.add_argument("--fresh-seed", type=int, default=None, help="generate new items instead of reading the fixed set")
     ap.add_argument("--per-cell", type=int, default=20, help="fresh items per (family, level)")
+    ap.add_argument("--levels", type=int, nargs="+", default=list(LEVELS), help="levels of the fresh items")
+    ap.add_argument("--families", nargs="+", choices=sorted(FAMILIES), default=None,
+                    help="families of the fresh items, instead of the set's own")
+    ap.add_argument("--system-prompt", default=None, help="system turn put before every problem")
     ap.add_argument("--limit", type=int, default=0, help="score only N evenly spaced items (debugging)")
     ap.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     ap.add_argument("--thinking", default="on", choices=["on", "off"])
@@ -134,11 +142,17 @@ def main() -> None:
     ap.add_argument("--backend", default="hf", choices=["hf", "mock"])
     ap.add_argument("--out", default="/tmp/brief_eval", help="directory for completions and the summary")
     args = ap.parse_args()
+    if args.fresh_seed is None and (args.families or args.levels != list(LEVELS)):
+        ap.error("--levels and --families shape fresh items, so they need --fresh-seed")
 
     items = load_items(args)
     backend = MockBackend() if args.backend == "mock" else HFBackend(args)
     tag = "-".join([Path(args.adapter or args.model).name, args.set if args.fresh_seed is None else f"fresh{args.fresh_seed}",
                     f"think_{args.thinking}", f"effort_{args.effort}"])
+    if args.system_prompt:  # the summary holds the text; the directory name only keeps two prompts apart
+        tag += f"-sys_{hashlib.sha256(args.system_prompt.encode()).hexdigest()[:8]}"
+    if args.families or args.levels != list(LEVELS):
+        tag += "-L" + "_".join(map(str, args.levels)) + ("-" + "_".join(args.families) if args.families else "")
     out_dir = Path(args.out) / tag
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -163,6 +177,7 @@ def main() -> None:
         "model": args.model, "adapter": args.adapter, "set": args.set, "fresh_seed": args.fresh_seed,
         "n_items": len(items), "seeds": args.seeds, "thinking": args.thinking, "effort": args.effort,
         "chat_template": args.chat_template, "max_new_tokens": args.max_new_tokens, "sampling": SAMPLING,
+        "system_prompt": args.system_prompt, "levels": args.levels, "families": args.families,
         "across_seeds": across_seeds(per_seed), "per_seed": per_seed,
     }
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=1))

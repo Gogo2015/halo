@@ -103,7 +103,8 @@ def smoke_train(n_rows: int = 64, eval_limit: int = 24) -> list[dict]:
 @app.local_entrypoint()
 def baseline(set: str = "eval_dev", seeds: str = "0,1,2", thinking: str = "on", effort: str = "none",
              limit: int = 0, batch_size: int = 16, max_new_tokens: int = 0, adapter: str = "",
-             fresh_seed: int = -1) -> None:
+             fresh_seed: int = -1, per_cell: int = 0, levels: str = "", families: str = "",
+             system_prompt: str = "") -> None:
     argv = ["--model", MODEL, "--set", set, "--seeds", *seeds.split(","), "--thinking", thinking,
             "--effort", effort, "--batch-size", str(batch_size)]
     if effort != "none":
@@ -116,6 +117,14 @@ def baseline(set: str = "eval_dev", seeds: str = "0,1,2", thinking: str = "on", 
         argv += ["--adapter", adapter]
     if fresh_seed >= 0:
         argv += ["--fresh-seed", str(fresh_seed)]
+    if per_cell:
+        argv += ["--per-cell", str(per_cell)]
+    if levels:
+        argv += ["--levels", *levels.split(",")]
+    if families:
+        argv += ["--families", *families.split(",")]
+    if system_prompt:
+        argv += ["--system-prompt", system_prompt]
     result = run_eval.remote(argv)
     print(result["tail"])
     if result["returncode"] != 0:

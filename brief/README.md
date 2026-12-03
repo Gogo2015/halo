@@ -6,7 +6,8 @@ Goal: the same answers in fewer generated tokens. A local model that reasons for
 needs 200 is slow for no gain. The tuned model should keep the base model's accuracy on multi-step problems and
 spend fewer completion tokens, reasoning included.
 
-Status: base model scored on `eval_dev` (2026-12-03). The pipeline smoke test passed. No real fine-tune yet.
+Status: base model scored on `eval_dev` with and without a "be brief" prompt (2026-12-03). The pipeline smoke
+test passed. No real fine-tune yet.
 
 ## Smoke test, 2026-12-03
 
@@ -43,6 +44,48 @@ modal run brief/modal_app.py::baseline --set eval_dev --thinking on --effort low
 modal run brief/modal_app.py::baseline --set eval_dev --thinking on --batch-size 72
 ```
 
+## Prompt and difficulty probe, 2026-12-03
+
+Thinking off throughout, same sampling and cap as above.
+
+A system prompt on `eval_dev`, 144 items, seeds 0 1 2, mean and sample standard deviation:
+
+| System prompt | budget_avg_acc | correct within 2,048 | mean completion tokens |
+|---|---|---|---|
+| none | 0.440 (0.005) | 0.998 (0.004) | 522 |
+| `Be brief. Show only the working you need to get the answer right.` | 0.612 (0.006) | 0.998 (0.004) | 268 |
+| ``Reply with the final `Answer: <value>` line and nothing else.`` | 0.448 (0.005) | 0.998 (0.004) | 500 |
+
+- The "be brief" line halves the length at no cost in accuracy: 61% of answers fit in 256 tokens, against 5%.
+  This is the bar a tuned model has to beat.
+- The model ignores the answer-only line and writes the full working anyway. So the accuracy of a bare answer
+  is not measured yet.
+
+Longer items than the fixed sets hold, fresh seed 555, no system prompt, one sampling seed:
+
+| Items | Correct | Cut at the cap | Mean completion tokens |
+|---|---|---|---|
+| 5 chain families at 6, 9 and 12 steps, 4 per cell, 60 items | 55 of 60 | 0 | 727 |
+| `logic_order` with 8 and 9 people, 6 per cell, 12 items | 10 of 12 | 2 | 1,524 |
+
+- All 5 wrong answers are `schedule` at 9 and 12 steps (3 of 8 correct there). They are slips in long sums of
+  minutes. The other four chain families are 48 of 48.
+- Both `logic_order` misses are 9-person items cut at the cap. Every finished one is correct.
+- 4 or 6 items per cell and one seed: enough to see where accuracy starts to fall, not to size it.
+
+```bash
+modal run brief/modal_app.py::baseline --set eval_dev --thinking off --batch-size 72 \
+    --system-prompt 'Be brief. Show only the working you need to get the answer right.'
+modal run brief/modal_app.py::baseline --set eval_dev --thinking off --batch-size 72 \
+    --system-prompt 'Reply with the final `Answer: <value>` line and nothing else.'
+modal run brief/modal_app.py::baseline --set eval_dev --thinking off --batch-size 60 --seeds 0 --fresh-seed 555 \
+    --per-cell 4 --levels 6,9,12 --families schedule,grid_walk,ledger,seq_next,unit_rate
+modal run brief/modal_app.py::baseline --set eval_dev --thinking off --batch-size 12 --seeds 0 --fresh-seed 555 \
+    --per-cell 6 --levels 5,6 --families logic_order
+```
+
+Summaries are in `results/eval_dev/` and `results/fresh555/`.
+
 ## The eval
 
 - Problems come from generators in `tasks.py`: 12 families, 4 difficulty levels, one checkable answer each.
@@ -56,7 +99,8 @@ modal run brief/modal_app.py::baseline --set eval_dev --thinking on --batch-size
   equals `acc_at[2048]`. `--max-new-tokens` raises the cap to see what the model does with more room.
 - Fixed sets in `data/`: `eval_dev` (144, for choosing settings), `eval_test` (480, headline),
   `infamily_test` (240, train families at unseen seeds).
-- Fresh items of the same kind: `--fresh-seed <n>`.
+- Fresh items of the same kind: `--fresh-seed <n>`. With it, `--levels` and `--families` pick longer items or a subset.
+- `--system-prompt` adds a system turn to every item.
 
 ```bash
 python brief/build_sets.py                                           # rebuild data/, byte-identical
@@ -66,9 +110,9 @@ python brief/run_eval.py --model google/gemma-4-26B-A4B-it --fresh-seed 777
 python -m pytest brief/tests -q                                      # CPU tests
 ```
 
-The base model is scored three ways: thinking on, thinking off, and thinking on with Halo's
-`Reasoning effort: low` line. The baseline in the manifest is the best of the three on `eval_dev`.
-A tuned model has to beat a prompt change, not only the default.
+The base model is scored four ways: thinking on, thinking off, thinking on with Halo's
+`Reasoning effort: low` line, and thinking off with a "be brief" system prompt. The baseline in the manifest is
+the best of them on `eval_dev`. A tuned model has to beat a prompt change, not only the default.
 
 ## On Modal
 
@@ -81,4 +125,5 @@ modal run brief/modal_app.py::smoke         # 20 LoRA steps, then the eval with 
 
 Shortest-correct self-distillation. Sample several completions per training problem from the base model, keep
 the correct ones, take the shortest, and train a LoRA on those with Halo SFT. Not started. The baseline above
-sets the bar: a tuned model has to beat thinking off at 0.440, so it has to be right in well under 500 tokens.
+sets the bar: a tuned model has to beat thinking off with the "be brief" prompt at 0.612, so it has to be right
+in well under 270 tokens.
