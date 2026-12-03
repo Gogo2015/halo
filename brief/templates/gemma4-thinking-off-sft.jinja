@@ -1,0 +1,16 @@
+{#- Training rows for Gemma 4 with thinking off: user and assistant turns with string content.
+    The hub template opens a thinking-off reply with an empty, closed thought channel in the generation
+    prompt, and leaves that channel out of an assistant turn in history. A row trained through it would put
+    the reply where inference never does. This template writes the channel in every assistant turn, so a
+    training row is the thinking-off prompt followed by the reply. -#}
+{{- bos_token -}}
+{%- for message in messages -%}
+    {%- if message['role'] == 'assistant' -%}
+        {{- '<|turn>model\n<|channel>thought\n<channel|>' + message['content'] | trim + '<turn|>\n' -}}
+    {%- else -%}
+        {{- '<|turn>' + message['role'] + '\n' + message['content'] | trim + '<turn|>\n' -}}
+    {%- endif -%}
+{%- endfor -%}
+{%- if add_generation_prompt -%}
+    {{- '<|turn>model\n<|channel>thought\n<channel|>' -}}
+{%- endif -%}

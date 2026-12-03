@@ -147,7 +147,8 @@ def main() -> None:
 
     items = load_items(args)
     backend = MockBackend() if args.backend == "mock" else HFBackend(args)
-    tag = "-".join([Path(args.adapter or args.model).name, args.set if args.fresh_seed is None else f"fresh{args.fresh_seed}",
+    fresh = f"fresh{args.fresh_seed}" + ("_train" if args.set == "infamily_test" else "")
+    tag = "-".join([Path(args.adapter or args.model).name, args.set if args.fresh_seed is None else fresh,
                     f"think_{args.thinking}", f"effort_{args.effort}"])
     if args.system_prompt:  # the summary holds the text; the directory name only keeps two prompts apart
         tag += f"-sys_{hashlib.sha256(args.system_prompt.encode()).hexdigest()[:8]}"

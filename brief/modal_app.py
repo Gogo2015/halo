@@ -3,6 +3,7 @@
     modal run brief/modal_app.py::baseline                 # base model on eval_dev, 3 seeds
     modal run brief/modal_app.py::baseline --set eval_test # the headline set
     modal run brief/modal_app.py::smoke                    # 20 LoRA steps, then the eval on the adapter
+    modal run brief/modal_app.py::train --completions <dirs under brief_eval> --config <yaml> --name <run>
 
 Needs `modal setup`. No Hugging Face token: the model is public. The GPU type comes from
 BRIEF_GPU (default H100). Results land on the Modal volume `halo-runs` under /mnt/halo/brief_eval.
@@ -100,6 +101,30 @@ def smoke_train(n_rows: int = 64, eval_limit: int = 24) -> list[dict]:
     return steps
 
 
+@app.function(timeout=90 * 60, **common)
+def finetune(completions: list[str], config: str, name: str) -> list[dict]:
+    """Build the SFT set from sampled completions on the volume, then one Halo SFT run on it. The CPU tests run
+    first: they hold the check that a training row renders as the eval's prompt followed by the reply."""
+    steps = [_run(["python", "-m", "pytest", "brief/tests", "-q", "-c", "/dev/null", "--rootdir", "/workspace"])]
+    if steps[-1]["returncode"] == 0:
+        steps.append(_run(["python", "brief/build_train.py", "--completions",
+                           *(f"/mnt/halo/brief_eval/{d}" for d in completions),
+                           "--out", f"/mnt/halo/data/{name}_sft.jsonl"]))
+    if steps[-1]["returncode"] == 0:
+        steps.append(_run(["halo", "launch", "sft", config, "-n", "1",
+                           f"--output_dir=/mnt/halo/checkpoints/{name}", "--report_to=none"]))
+    volume.commit()
+    return steps
+
+
+def _report(steps: list[dict]) -> None:
+    for step in steps:
+        print("$", " ".join(step["cmd"]), "->", step["returncode"])
+        print(step["tail"][-3000:])
+    if any(step["returncode"] != 0 for step in steps):
+        raise SystemExit(1)
+
+
 @app.local_entrypoint()
 def baseline(set: str = "eval_dev", seeds: str = "0,1,2", thinking: str = "on", effort: str = "none",
              limit: int = 0, batch_size: int = 16, max_new_tokens: int = 0, adapter: str = "",
@@ -133,9 +158,11 @@ def baseline(set: str = "eval_dev", seeds: str = "0,1,2", thinking: str = "on", 
 
 @app.local_entrypoint()
 def smoke() -> None:
-    steps = smoke_train.remote()
-    for step in steps:
-        print("$", " ".join(step["cmd"]), "->", step["returncode"])
-        print(step["tail"][-3000:])
-    if any(step["returncode"] != 0 for step in steps):
-        raise SystemExit(1)
+    _report(smoke_train.remote())
+
+
+@app.local_entrypoint()
+def train(completions: str, config: str = "brief/configs/v1-gemma4-26b-a4b-lora.yaml", name: str = "brief-v1") -> None:
+    """``completions``: comma-separated directory names under brief_eval/ on the volume. The config reads the
+    SFT set from /mnt/halo/data/<name>_sft.jsonl."""
+    _report(finetune.remote(completions.split(","), config, name))

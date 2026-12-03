@@ -6,9 +6,12 @@ import random
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from brief.build_sets import build  # noqa: E402
+from brief.build_train import require_train_only, select_shortest, to_row  # noqa: E402
 from brief.scoring import BUDGETS, extract_answer, is_correct, split_completion, summarize  # noqa: E402
 from brief.tasks import EVAL_FAMILIES, FAMILIES, LEVELS, TRAIN_FAMILIES, _clue_holds, logic_order, make_items  # noqa: E402
 
@@ -121,3 +124,48 @@ def test_levels_past_the_fixed_ones_make_longer_scorable_items():
             assert min(len(i["prompt"]) for i in long) > max(len(i["prompt"]) for i in short), name
     # the default is the fixed levels, so the committed sets do not move
     assert make_items(chains, 9, 2) == make_items(chains, 9, 2, levels=LEVELS)
+
+
+def _sample(item_id, tokens, correct, family="arith_chain", prompt="p"):
+    return {"id": item_id, "family": family, "level": 1, "prompt": prompt, "text": f" reply {tokens}\n",
+            "completion_tokens": tokens, "correct": correct}
+
+
+def test_selection_keeps_the_shortest_correct_reply_and_drops_unsolved_problems():
+    records = [_sample("a", 300, True), _sample("a", 90, False), _sample("a", 120, True), _sample("a", 200, True),
+               _sample("b", 40, False), _sample("b", 50, False)]
+    chosen = select_shortest(records)
+    assert set(chosen) == {"a"}  # "b" has no correct sample, and a shorter wrong reply never wins
+    assert chosen["a"]["completion_tokens"] == 120
+    assert to_row(chosen["a"]) == {"messages": [{"role": "user", "content": "p"},
+                                                {"role": "assistant", "content": "reply 120"}]}
+
+
+def test_training_records_from_the_eval_are_refused():
+    eval_family = next(iter(EVAL_FAMILIES))
+    fixed_item = build()["infamily_test"][0]
+    for bad in (_sample("x", 10, True, family=eval_family),
+                _sample("y", 10, True, family=fixed_item["family"], prompt=fixed_item["prompt"])):
+        try:
+            require_train_only([bad], {fixed_item["hash"]})
+        except ValueError:
+            continue
+        raise AssertionError(f"{bad['id']} was accepted")
+    require_train_only([_sample("z", 10, True)], {fixed_item["hash"]})
+
+
+def test_training_template_renders_a_row_as_the_thinking_off_prompt_plus_the_reply():
+    transformers = pytest.importorskip("transformers")
+    try:
+        tok = transformers.AutoTokenizer.from_pretrained("google/gemma-4-26B-A4B-it")
+    except OSError:
+        pytest.skip("the Gemma 4 tokenizer is not reachable")
+    user = {"role": "user", "content": "What is 2+2?\n\nFinish with a last line of the form `Answer: <value>`."}
+    reply = "2+2=4\n\nAnswer: 4"
+    prompt = tok.apply_chat_template([user], tokenize=False, add_generation_prompt=True, enable_thinking=False)
+    template = Path(__file__).resolve().parents[1] / "templates" / "gemma4-thinking-off-sft.jinja"
+    tok.chat_template = template.read_text(encoding="utf-8")
+    row = tok.apply_chat_template([user, {"role": "assistant", "content": reply}], tokenize=False)
+    assert row == prompt + reply + "<turn|>\n"
+    assert tok.apply_chat_template([user], tokenize=False, add_generation_prompt=True) == prompt
+

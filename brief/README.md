@@ -121,9 +121,25 @@ modal run brief/modal_app.py::baseline      # base model on eval_dev, 3 seeds
 modal run brief/modal_app.py::smoke         # 20 LoRA steps, then the eval with the adapter
 ```
 
-## Planned method
+## Method, data v1
 
-Shortest-correct self-distillation. Sample several completions per training problem from the base model, keep
-the correct ones, take the shortest, and train a LoRA on those with Halo SFT. Not started. The baseline above
-sets the bar: a tuned model has to beat thinking off with the "be brief" prompt at 0.612, so it has to be right
-in well under 270 tokens.
+Shortest-correct self-distillation. Not run yet.
+
+1. Sample the base model on fresh train-family problems with thinking off, several sampling seeds, under a
+   system prompt that asks for a short reply. `run_eval.py` does this and marks each reply right or wrong.
+2. `build_train.py` keeps, per problem, the correct reply with the fewest tokens. It refuses eval families and
+   any prompt of a fixed set. A row has no system prompt: the tuned model should be short without being asked.
+3. Halo SFT trains a LoRA on those rows (`configs/v1-gemma4-26b-a4b-lora.yaml`).
+
+Training rows go through `templates/gemma4-thinking-off-sft.jinja`, not the hub template. The hub template opens
+a thinking-off reply with an empty thought channel in the generation prompt and leaves it out of an assistant
+turn in history, so a row trained through it would not continue the prompt the eval uses. A CPU test checks
+that a row renders as that prompt followed by the reply.
+
+```bash
+modal run brief/modal_app.py::baseline --set infamily_test --fresh-seed 4004 --per-cell 30 --seeds 0 \
+    --thinking off --batch-size 72 --max-new-tokens 600 --system-prompt '<prompt>'   # once per sampling seed
+modal run brief/modal_app.py::train --completions <dirs under brief_eval, comma-separated>
+```
+
+The bar is thinking off with the "be brief" prompt at 0.612.
