@@ -6,7 +6,18 @@ Goal: the same answers in fewer generated tokens. A local model that reasons for
 needs 200 is slow for no gain. The tuned model should keep the base model's accuracy on multi-step problems and
 spend fewer completion tokens, reasoning included.
 
-Status: base model scored on `eval_dev` (2026-12-03). No fine-tune yet.
+Status: base model scored on `eval_dev` (2026-12-03). The pipeline smoke test passed. No real fine-tune yet.
+
+## Smoke test, 2026-12-03
+
+`modal run brief/modal_app.py::smoke`: 20 LoRA steps on 64 answer-only rows, one H100, 31 seconds of training,
+loss 9.73 to 1.14. Halo accepted the config, single-GPU LoRA on the 26B model fits, the adapter saved and
+loaded, and the eval ran with it. It proves the path, not a result.
+
+The adapter did not visibly change the eval: 24 items with thinking off, 24 of 24 correct at a mean of 459
+tokens, against 500 for the base model on the same items. One cause is known. A training row renders the reply
+right after `<|turn>model`, while the thinking-off eval prompt adds an empty, closed thought channel there. The
+real training data has to render the reply the way the eval prompts it.
 
 ## Base model on eval_dev
 
