@@ -248,7 +248,7 @@ five tools on offer. One sampling seed, thinking off, cap 768 tokens, same sampl
 |---|---|---|---|---|---|
 | math (GSM8K) | 100 | 0.91 | 0.92 | 212 | 131 |
 | knowledge (MMLU) | 100 | 0.81 | 0.79 | 336 | 241 |
-| format instructions | 48 checked | 1.00 | 0.98 | 244 | 221 |
+| format instructions | 56, 48 checked | 1.00 | 0.98 | 244 | 221 |
 | tool calls | 20 | 1.00 | 1.00 | 30 | 30 |
 
 On math and knowledge together, 164 items are right for both models, 8 for the base model only and 7 for v2
@@ -256,8 +256,8 @@ only. The one instruction v2 misses asks for at least 40 words in capitals and g
 "Explain ..." prompts both models run to the 768-token cap (517 and 498 words), so v2 does not turn every
 reply terse. Its math and knowledge replies are shorter at the same pass rate.
 
-Ten items of each kind also ran with thinking on. v2 still reasons there (281 to 695 thinking tokens per kind,
-against 342 to 715 for the base model), and math and tool calls pass at the same rate (9 of 10 and 10 of 10 for
+Ten items of each kind also ran with thinking on. v2 still reasons there (48 to 695 thinking tokens per kind,
+against 110 to 715 for the base model), and math and tool calls pass at the same rate (9 of 10 and 10 of 10 for
 both). Most of the other replies hit the cap inside the reasoning, so that part says nothing more.
 
 This is one seed on 100 items per public set, so it would show a clear drop and not a small one.
