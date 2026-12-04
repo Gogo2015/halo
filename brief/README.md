@@ -8,9 +8,9 @@ spend fewer completion tokens, reasoning included.
 
 Status: data v1 is trained and scored on `eval_dev` (2026-12-03). With no system prompt it scores 0.699, level
 with the base model under a terse system prompt (0.694), and it is less accurate than both the base model
-with no prompt and the base model under that prompt. Data v2 scores 0.718 with no prompt, 0.023 above the terse-prompt base
-model, and that gap is not yet clear of the noise on 144 items. Its accuracy, 0.947, is still below the
-unprompted base model's 0.998. A regression check on math, knowledge, format instructions and tool calls shows
+with no prompt and the base model under that prompt. Data v2 scores 0.718 with no prompt. On 432 fresh items it leads the
+terse-prompt base model by 0.031 (95% interval 0.013 to 0.050) and is 2.7 points more accurate. Its accuracy
+is still below the unprompted base model's. A regression check on math, knowledge, format instructions and tool calls shows
 no drop against the base model.
 
 ## Smoke test, 2026-12-03
@@ -265,4 +265,33 @@ This is one seed on 100 items per public set, so it would show a clear drop and 
 ```bash
 modal run brief/modal_app.py::regress
 modal run brief/modal_app.py::regress --adapter /mnt/halo/checkpoints/brief-v2/checkpoint-177
+```
+
+## Data v2 against the terse prompt on fresh items, 2026-12-03
+
+`eval_dev` has 144 items, too few to settle a gap of 0.02. This run uses 432 fresh items from the eval families
+(seed 777, 18 per family and level, none in a fixed set), thinking off, sampling seeds 0 and 1.
+
+| Model | System prompt | budget_avg_acc | correct within 2,048 | mean tokens |
+|---|---|---|---|---|
+| base | terse | 0.708 (0.009) | 0.942 (0.007) | 171 |
+| data v2, checkpoint-177 | none | 0.739 (0.004) | 0.969 (0.002) | 162 |
+
+`compare.py` averages each item over the seeds, takes v2 minus base item by item, and resamples the items:
+
+| Difference, v2 minus base with the terse prompt | value | 95% interval |
+|---|---|---|
+| budget_avg_acc | +0.031 | +0.013 to +0.050 |
+| correct within 2,048 | +0.027 | +0.007 to +0.047 |
+
+Both intervals stay above zero. The largest family gap is `schedule`, 0.951 correct against 0.792. v2 was
+chosen on `eval_dev`, and these items played no part in that. The unprompted base model has not been scored on
+them.
+
+```bash
+modal run brief/modal_app.py::baseline --set eval_dev --fresh-seed 777 --per-cell 18 --seeds 0,1 --thinking off \
+    --batch-size 72 --adapter /mnt/halo/checkpoints/brief-v2/checkpoint-177
+modal run brief/modal_app.py::baseline --set eval_dev --fresh-seed 777 --per-cell 18 --seeds 0,1 --thinking off \
+    --batch-size 72 --system-prompt '<terse>'
+python brief/compare.py <v2 output directory> <base output directory>
 ```

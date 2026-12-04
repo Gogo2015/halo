@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from brief.build_sets import build  # noqa: E402
 from brief.build_train import require_train_only, select_reliable, select_shortest, to_row  # noqa: E402
+from brief.compare import item_scores, paired_difference  # noqa: E402
 from brief.regress import (  # noqa: E402
     INSTRUCTIONS,
     TOOLS,
@@ -241,3 +242,22 @@ def test_regression_tool_call_needs_the_right_tool_and_arguments():
     assert passes(item, "", call.replace("Oslo", "Bergen")) is False
     assert passes(item, "", call.replace("get_weather", "set_timer")) is False
     assert passes(item, "It is sunny in Oslo, about 12 celsius.", "It is sunny in Oslo, about 12 celsius.") is False
+
+
+def test_paired_difference_scores_items_over_seeds_and_brackets_a_clear_gap():
+    def run(tokens_by_item, correct=True):
+        return [{"id": item, "correct": correct, "completion_tokens": tokens}
+                for item, both in tokens_by_item.items() for tokens in both]
+
+    # an item right in 60 tokens meets all six budgets, one right in 600 meets two; a seed pair averages
+    scores = item_scores(run({"a": [60, 600], "b": [600, 600]}))
+    assert scores["a"] == {"budget_avg_acc": (1 + 2 / 6) / 2, "accuracy": 1.0}
+    assert scores["b"]["budget_avg_acc"] == 2 / 6
+    short = item_scores(run({f"i{n}": [60, 60] for n in range(50)}))
+    long = item_scores(run({f"i{n}": [600, 600] for n in range(50)}))
+    gap = paired_difference(short, long, "budget_avg_acc")
+    assert gap["difference"] == pytest.approx(4 / 6) and gap["low"] == pytest.approx(4 / 6) and gap["items"] == 50
+    same = paired_difference(short, short, "accuracy")
+    assert same["difference"] == 0 and same["low"] == same["high"] == 0
+    with pytest.raises(ValueError):
+        paired_difference(short, scores, "accuracy")
