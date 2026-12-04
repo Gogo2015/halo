@@ -28,11 +28,13 @@ def split_completion(ids: list[int], eos_ids: set[int], open_id: int | None,
 
 
 def extract_answer(text: str) -> str | None:
-    """The value on the last ``Answer:`` line of the visible reply, or None when there is none."""
+    """The value on the last ``Answer:`` line of the visible reply, or None when there is no such line or the
+    last one holds no value (a reply cut right after ``Answer:``)."""
     found = _ANSWER.findall(text)
-    if not found:
+    lines = found[-1].strip().splitlines() if found else []
+    if not lines:
         return None
-    value = found[-1].strip().splitlines()[0]
+    value = lines[0]
     return value.strip().strip("*`'\"$ ").rstrip(".").strip("*`'\"$ ")
 
 

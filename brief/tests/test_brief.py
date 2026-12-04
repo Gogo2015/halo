@@ -82,6 +82,8 @@ def test_scoring_variants():
     assert is_correct(extract_answer("Answer: 0102"), "0102", "str")
     assert not is_correct(extract_answer("Answer: 102"), "0102", "str")
     assert extract_answer("no final line") is None
+    assert extract_answer("work\nAnswer: ") is None  # a reply cut at the cap right after the marker
+    assert extract_answer("Answer: 5\nAnswer: ") is None
     assert is_correct(extract_answer("Answer: 5\nlater\nAnswer: 6"), "6", "int")
 
 
