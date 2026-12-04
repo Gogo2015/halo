@@ -6,8 +6,9 @@ Goal: the same answers in fewer generated tokens. A local model that reasons for
 needs 200 is slow for no gain. The tuned model should keep the base model's accuracy on multi-step problems and
 spend fewer completion tokens, reasoning included.
 
-Status: base model scored on `eval_dev` with and without a "be brief" prompt (2026-12-03). The pipeline smoke
-test passed. No real fine-tune yet.
+Status: data v1 is trained and scored on `eval_dev` (2026-12-03). With no system prompt it scores 0.699, level
+with the base model under a terse system prompt (0.694), and it is less accurate than both the base model
+with no prompt and the base model under that prompt. It is not a result yet.
 
 ## Smoke test, 2026-12-03
 
@@ -123,7 +124,7 @@ modal run brief/modal_app.py::smoke         # 20 LoRA steps, then the eval with 
 
 ## Method, data v1
 
-Shortest-correct self-distillation. Not run yet.
+Shortest-correct self-distillation.
 
 1. Sample the base model on fresh train-family problems with thinking off, several sampling seeds, under a
    system prompt that asks for a short reply. `run_eval.py` does this and marks each reply right or wrong.
@@ -136,10 +137,44 @@ a thinking-off reply with an empty thought channel in the generation prompt and 
 turn in history, so a row trained through it would not continue the prompt the eval uses. A CPU test checks
 that a row renders as that prompt followed by the reply.
 
-```bash
-modal run brief/modal_app.py::baseline --set infamily_test --fresh-seed 4004 --per-cell 30 --seeds 0 \
-    --thinking off --batch-size 72 --max-new-tokens 600 --system-prompt '<prompt>'   # once per sampling seed
-modal run brief/modal_app.py::train --completions <dirs under brief_eval, comma-separated>
-```
+## Data v1 result, 2026-12-03
 
-The bar is thinking off with the "be brief" prompt at 0.612.
+`eval_dev`, 144 items, thinking off, seeds 0 1 2, mean and sample standard deviation over the seeds. One H100,
+Halo 1.3.0 image, batch 72, cap 2,049 tokens. "Terse" is the system prompt "Use as few tokens as you can. Write
+only the calculations you need, with no explanation, then the answer line."
+
+| Model | System prompt | budget_avg_acc | correct within 2,048 | mean tokens |
+|---|---|---|---|---|
+| base | none | 0.440 (0.005) | 0.998 (0.004) | 522 |
+| base | "Be brief. ..." | 0.612 (0.006) | 0.998 (0.004) | 268 |
+| base | terse | 0.694 (0.012) | 0.933 (0.004) | 177 |
+| data v1, checkpoint-126 | none | 0.699 (0.008) | 0.905 (0.015) | 154 |
+
+The tuned model is short without being asked, on six families it never trained on. It does not beat the terse
+prompt: the two headline numbers are within one standard deviation. Both pay for their length with accuracy,
+the tuned model a little more. Its misses are in `grid_walk` (21 of 72 replies), `ledger` (10), `schedule` (6)
+and `logic_order` (4). The ones read so far are long sums written as one line and robot walks with steps
+skipped or folded together. The bar for a tuned model is now 0.694, and the 0.998 accuracy of the unprompted base model is
+the second number to hold.
+
+Sampling, 720 fresh train-family problems (30 per family and level), cap 600 tokens, two sampling seeds per
+prompt:
+
+| System prompt | samples correct | cut at the cap | mean tokens of a correct reply |
+|---|---|---|---|
+| terse | 0.930 | 0.022 | 128 |
+| "Be brief. ..." | 0.926 | 0.064 | 235 |
+
+714 problems have a correct reply. The chosen replies average 129 tokens (longest 588), and 688 of them come
+from the terse prompt. Where both terse samples of a problem are right, the shorter is on average 0.92 of the
+longer, so the selection adds little to what the prompt already does. The LoRA trained for 3 epochs, 126 steps,
+on all 714 rows. Summaries are in `results/eval_dev/` and `results/train4004/`.
+
+```bash
+modal run brief/modal_app.py::baseline --set infamily_test --fresh-seed 4004 --per-cell 30 --seeds 0,1 \
+    --thinking off --batch-size 72 --max-new-tokens 600 --system-prompt '<prompt>'     # once per prompt
+modal run brief/modal_app.py::train --completions <the two directories under brief_eval, comma-separated>
+modal run brief/modal_app.py::baseline --set eval_dev --thinking off --batch-size 72 \
+    --adapter /mnt/halo/checkpoints/brief-v1/checkpoint-126
+modal run brief/modal_app.py::baseline --set eval_dev --thinking off --batch-size 72 --system-prompt '<terse>'
+```
