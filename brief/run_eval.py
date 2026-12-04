@@ -38,6 +38,11 @@ def load_items(args) -> list[dict]:
         items = make_items(families, args.fresh_seed, args.per_cell, exclude=fixed, levels=tuple(args.levels))
     else:
         items = [json.loads(line) for line in (HERE / "data" / f"{args.set}.jsonl").open()]
+    if args.ids:
+        missing = sorted(set(args.ids) - {item["id"] for item in items})
+        if missing:
+            raise SystemExit(f"--ids names {len(missing)} items this run does not hold, the first {missing[0]}")
+        items = [item for item in items if item["id"] in set(args.ids)]
     if args.limit and args.limit < len(items):  # evenly spaced, so a small debug run still spans every family
         return [items[k * len(items) // args.limit] for k in range(args.limit)]
     return items
@@ -132,6 +137,7 @@ def main() -> None:
     ap.add_argument("--levels", type=int, nargs="+", default=list(LEVELS), help="levels of the fresh items")
     ap.add_argument("--families", nargs="+", choices=sorted(FAMILIES), default=None,
                     help="families of the fresh items, instead of the set's own")
+    ap.add_argument("--ids", nargs="+", default=None, help="score only the items with these ids")
     ap.add_argument("--system-prompt", default=None, help="system turn put before every problem")
     ap.add_argument("--limit", type=int, default=0, help="score only N evenly spaced items (debugging)")
     ap.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
@@ -160,6 +166,8 @@ def main() -> None:
         tag += f"-sys_{hashlib.sha256(args.system_prompt.encode()).hexdigest()[:8]}"
     if args.families or args.levels != list(LEVELS):
         tag += "-L" + "_".join(map(str, args.levels)) + ("-" + "_".join(args.families) if args.families else "")
+    if args.ids:
+        tag += f"-ids_{hashlib.sha256(' '.join(sorted(args.ids)).encode()).hexdigest()[:8]}"
     out_dir = Path(args.out) / tag
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -184,7 +192,7 @@ def main() -> None:
         "model": args.model, "adapter": args.adapter, "set": args.set, "fresh_seed": args.fresh_seed,
         "n_items": len(items), "seeds": args.seeds, "thinking": args.thinking, "effort": args.effort,
         "chat_template": args.chat_template, "max_new_tokens": args.max_new_tokens, "sampling": SAMPLING,
-        "system_prompt": args.system_prompt, "levels": args.levels, "families": args.families,
+        "system_prompt": args.system_prompt, "levels": args.levels, "families": args.families, "ids": args.ids,
         "across_seeds": across_seeds(per_seed), "per_seed": per_seed,
     }
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=1))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import random
 import sys
 from pathlib import Path
@@ -22,6 +23,7 @@ from brief.regress import (  # noqa: E402
     passes,
     tool_items,
 )
+from brief.run_eval import load_items  # noqa: E402
 from brief.scoring import BUDGETS, extract_answer, is_correct, split_completion, summarize  # noqa: E402
 from brief.tasks import EVAL_FAMILIES, FAMILIES, LEVELS, TRAIN_FAMILIES, _clue_holds, logic_order, make_items  # noqa: E402
 
@@ -136,6 +138,16 @@ def test_levels_past_the_fixed_ones_make_longer_scorable_items():
             assert min(len(i["prompt"]) for i in long) > max(len(i["prompt"]) for i in short), name
     # the default is the fixed levels, so the committed sets do not move
     assert make_items(chains, 9, 2) == make_items(chains, 9, 2, levels=LEVELS)
+
+
+def test_ids_keep_only_the_named_items_and_refuse_an_unknown_one():
+    args = argparse.Namespace(fresh_seed=None, set="eval_dev", limit=0, ids=None)
+    every = load_items(args)
+    args.ids = [every[5]["id"], every[0]["id"]]
+    assert load_items(args) == [every[0], every[5]]
+    args.ids = ["no-such-item"]
+    with pytest.raises(SystemExit):
+        load_items(args)
 
 
 def _sample(item_id, tokens, correct, family="arith_chain", prompt="p", source="terse"):

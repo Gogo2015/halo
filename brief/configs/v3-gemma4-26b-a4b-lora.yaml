@@ -1,0 +1,59 @@
+# Data v3: the v2 run on a stricter pool. The terse prompt has four samples of each problem to get right, and the
+# "be brief" replies the sampling cap cut were sampled again with room to finish (README, "Data v3").
+# Launch (inside the Halo image):
+#   halo launch sft brief/configs/v3-gemma4-26b-a4b-lora.yaml -n 1 --output_dir=<dir> --report_to=none
+# brief/modal_app.py::train writes the dataset below before the launch.
+
+# --- Model ---
+model_name_or_path: google/gemma-4-26B-A4B-it
+moe_balancing: none
+
+# --- Dataset ---
+dataset:
+- /mnt/halo/data/brief-v3_sft.jsonl
+conversation_field: messages
+
+# --- Attention ---
+attn_implementation: sdpa
+
+# --- LoRA ---
+use_peft: true
+lora_r: 16
+lora_alpha: 32
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+
+# --- Training ---
+packing: true
+max_length: 1536  # the longest v3 row renders to 1,499 tokens, and a row past max_length is rejected
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 4
+num_train_epochs: 3
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 10
+seed: 0
+
+# --- Checkpointing ---
+save_strategy: epoch
+save_total_limit: 3
+save_only_model: true
+eval_strategy: "no"
+output_dir: checkpoints/brief-v3
+
+# --- Logging ---
+logging_steps: 5
+report_to: none
+remove_unused_columns: false
+dataloader_num_workers: 2
+
+# --- Tokens & chat template ---
+# The hub template leaves the empty thought channel out of an assistant turn, so a row trained through it
+# would not continue the thinking-off prompt the eval uses. This one writes it.
+chat_template: brief/templates/gemma4-thinking-off-sft.jinja
+force_chat_template: true
+assistant_message_template: "<|turn>model\n"
+pad_token: <pad>

@@ -11,7 +11,8 @@ with the base model under a terse system prompt (0.694), and it is less accurate
 with no prompt and the base model under that prompt. Data v2 scores 0.718 with no prompt. On 432 fresh items it leads the
 terse-prompt base model by 0.031 (95% interval 0.013 to 0.050) and is 2.7 points more accurate. Its accuracy
 is still below the unprompted base model's. A regression check on math, knowledge, format instructions and tool calls shows
-no drop against the base model.
+no drop against the base model. Data v3, a stricter pool for the same rule, scores 0.723 on those 432 items
+against 0.739 for v2, so v2 stays the candidate.
 
 ## Smoke test, 2026-12-03
 
@@ -294,4 +295,57 @@ modal run brief/modal_app.py::baseline --set eval_dev --fresh-seed 777 --per-cel
 modal run brief/modal_app.py::baseline --set eval_dev --fresh-seed 777 --per-cell 18 --seeds 0,1 --thinking off \
     --batch-size 72 --system-prompt '<terse>'
 python brief/compare.py <v2 output directory> <base output directory>
+```
+
+## Data v3, 2026-12-04
+
+One mechanism changed against v2, in two places: how a prompt earns the right to supply a row.
+
+- The terse prompt was sampled with two more seeds over all 1,080 train problems, so it has four samples of
+  each problem to get right, not two. It is right every time on 854 problems (894 with two samples).
+- In v2 a "be brief" reply cut at the sampling cap counted as a miss, and the problem left the set. The 117
+  problems with a cut "be brief" sample and no finished wrong one were sampled again with that prompt at a cap
+  of 1,536 tokens, two seeds (`run_eval.py --ids`). 227 of the 234 replies finished, 204 are correct, and 93
+  problems are right both times. The new directory is a third source for the rule.
+
+| Set | rows | from terse | from "be brief" | from the resample | problems dropped | mean tokens | mean tokens, levels 1 to 4 |
+|---|---|---|---|---|---|---|---|
+| v2 | 979 | 890 | 89 | 0 | 101 | 183 | 125 |
+| v3 | 1,024 | 852 | 112 | 60 | 56 | 214 | 142 |
+
+The LoRA trained from the base model for 3 epochs, 177 steps, with `max_length` 1,536
+(`configs/v3-gemma4-26b-a4b-lora.yaml`); the longest row renders to 1,499 tokens.
+
+The 432 fresh items of the section above, thinking off, sampling seeds 0 and 1:
+
+| Model | System prompt | budget_avg_acc | correct within 2,048 | mean tokens |
+|---|---|---|---|---|
+| data v2, checkpoint-177 | none | 0.739 (0.004) | 0.969 (0.002) | 162 |
+| data v3, checkpoint-177 | none | 0.723 (0.001) | 0.961 (0.003) | 168 |
+
+| Difference, v3 minus v2 | value | 95% interval |
+|---|---|---|
+| budget_avg_acc | -0.015 | -0.030 to -0.000 |
+| correct within 2,048 | -0.008 | -0.025 to +0.009 |
+
+v3 is not better. Its replies are a little longer and no more accurate, so it loses at every budget. By family
+its accuracy is 0.910 against 0.951 on `schedule`, 0.944 against 0.972 on `ledger`, 0.979 against 0.965 on
+`logic_order` and 0.931 against 0.924 on `grid_walk`; none of these is clear of the noise on 72 items. A
+stricter test of the teacher's replies on the train families did not make the student more accurate on the
+eval families. v3 was not scored on `eval_dev` and has no regression check. v2 stays the candidate.
+
+```bash
+modal run brief/modal_app.py::baseline --set infamily_test --fresh-seed 4004 --per-cell 30 --seeds 2,3 \
+    --thinking off --batch-size 72 --max-new-tokens 600 --system-prompt '<terse>'      # levels 1 to 4
+modal run brief/modal_app.py::baseline --set infamily_test --fresh-seed 4004 --per-cell 30 --seeds 2,3 \
+    --levels 5,6,7,8 --families arith_chain,date_offset,code_trace --thinking off --batch-size 72 \
+    --max-new-tokens 1024 --system-prompt '<terse>'
+modal run brief/modal_app.py::baseline --set infamily_test --fresh-seed 4004 --per-cell 30 --seeds 0,1 \
+    --levels 1,2,3,4,5,6,7,8 --families code_trace,date_offset,base_mod --thinking off --batch-size 60 \
+    --max-new-tokens 1536 --system-prompt '<be brief>' --ids <the 117 ids, comma-separated>
+modal run brief/modal_app.py::train --completions <the five directories under brief_eval, comma-separated> \
+    --config brief/configs/v3-gemma4-26b-a4b-lora.yaml --name brief-v3 --selection reliable
+modal run brief/modal_app.py::baseline --set eval_dev --fresh-seed 777 --per-cell 18 --seeds 0,1 --thinking off \
+    --batch-size 72 --adapter /mnt/halo/checkpoints/brief-v3/checkpoint-177
+python brief/compare.py <v3 output directory> <v2 output directory>
 ```

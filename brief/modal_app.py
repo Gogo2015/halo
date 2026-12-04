@@ -138,7 +138,7 @@ def _report(steps: list[dict]) -> None:
 def baseline(set: str = "eval_dev", seeds: str = "0,1,2", thinking: str = "on", effort: str = "none",
              limit: int = 0, batch_size: int = 16, max_new_tokens: int = 0, adapter: str = "",
              fresh_seed: int = -1, per_cell: int = 0, levels: str = "", families: str = "",
-             system_prompt: str = "") -> None:
+             system_prompt: str = "", ids: str = "") -> None:
     argv = ["--model", MODEL, "--set", set, "--seeds", *seeds.split(","), "--thinking", thinking,
             "--effort", effort, "--batch-size", str(batch_size)]
     if effort != "none":
@@ -159,6 +159,8 @@ def baseline(set: str = "eval_dev", seeds: str = "0,1,2", thinking: str = "on", 
         argv += ["--families", *families.split(",")]
     if system_prompt:
         argv += ["--system-prompt", system_prompt]
+    if ids:
+        argv += ["--ids", *ids.split(",")]
     result = run_eval.remote(argv)
     print(result["tail"])
     if result["returncode"] != 0:
