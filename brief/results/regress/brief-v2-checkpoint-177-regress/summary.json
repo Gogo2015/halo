@@ -1,0 +1,114 @@
+{
+ "model": "google/gemma-4-26B-A4B-it",
+ "adapter": "/mnt/halo/checkpoints/brief-v2/checkpoint-177",
+ "seed": 0,
+ "max_new_tokens": 768,
+ "thinking_off": {
+  "instruct": {
+   "n": 56,
+   "pass_rate": 0.9791666666666666,
+   "truncated": 0.08928571428571429,
+   "mean_completion_tokens": 220.98214285714286,
+   "mean_thinking_tokens": 0.0,
+   "mean_words": 165.92857142857142,
+   "by_check": {
+    "min_words": {
+     "pass_rate": 1.0,
+     "mean_words": 237.25
+    },
+    "paragraphs": {
+     "pass_rate": 1.0,
+     "mean_words": 221.125
+    },
+    "numbered": {
+     "pass_rate": 1.0,
+     "mean_words": 53.25
+    },
+    "json": {
+     "pass_rate": 1.0,
+     "mean_words": 53.375
+    },
+    "uppercase": {
+     "pass_rate": 0.875,
+     "mean_words": 45.5
+    },
+    "ending": {
+     "pass_rate": 1.0,
+     "mean_words": 52.875
+    },
+    "open": {
+     "pass_rate": null,
+     "mean_words": 498.125
+    }
+   }
+  },
+  "knowledge": {
+   "n": 100,
+   "pass_rate": 0.79,
+   "truncated": 0.0,
+   "mean_completion_tokens": 241.07,
+   "mean_thinking_tokens": 0.0,
+   "mean_words": 159.85
+  },
+  "math": {
+   "n": 100,
+   "pass_rate": 0.92,
+   "truncated": 0.0,
+   "mean_completion_tokens": 130.66,
+   "mean_thinking_tokens": 0.0,
+   "mean_words": 64.01
+  },
+  "tool": {
+   "n": 20,
+   "pass_rate": 1.0,
+   "truncated": 0.0,
+   "mean_completion_tokens": 29.95,
+   "mean_thinking_tokens": 0.0,
+   "mean_words": 1.2
+  }
+ },
+ "thinking_on": {
+  "instruct": {
+   "n": 10,
+   "pass_rate": 0.1,
+   "truncated": 1.0,
+   "mean_completion_tokens": 768.0,
+   "mean_thinking_tokens": 695.4,
+   "mean_words": 58.6,
+   "by_check": {
+    "min_words": {
+     "pass_rate": 0.125,
+     "mean_words": 73.25
+    },
+    "paragraphs": {
+     "pass_rate": 0.0,
+     "mean_words": 0.0
+    }
+   }
+  },
+  "knowledge": {
+   "n": 10,
+   "pass_rate": 0.9,
+   "truncated": 0.6,
+   "mean_completion_tokens": 650.8,
+   "mean_thinking_tokens": 481.1,
+   "mean_words": 112.2
+  },
+  "math": {
+   "n": 10,
+   "pass_rate": 0.9,
+   "truncated": 0.1,
+   "mean_completion_tokens": 360.0,
+   "mean_thinking_tokens": 281.1,
+   "mean_words": 36.1
+  },
+  "tool": {
+   "n": 10,
+   "pass_rate": 1.0,
+   "truncated": 0.0,
+   "mean_completion_tokens": 72.2,
+   "mean_thinking_tokens": 47.5,
+   "mean_words": 1.0
+  }
+ }
+}

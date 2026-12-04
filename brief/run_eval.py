@@ -94,14 +94,15 @@ class HFBackend:
         return self.tok.apply_chat_template([*system, {"role": "user", "content": item["prompt"]}], tokenize=False,
                                             add_generation_prompt=True, **kwargs)
 
-    def generate(self, items, seed, max_new_tokens):
+    def generate_prompts(self, prompts, seed, max_new_tokens):
+        """One ``(reasoning ids, visible ids, truncated)`` per rendered prompt, in the order given."""
         torch = self.torch
         torch.manual_seed(seed)
-        order = sorted(range(len(items)), key=lambda i: len(items[i]["prompt"]))
-        results = [None] * len(items)
+        order = sorted(range(len(prompts)), key=lambda i: len(prompts[i]))
+        results = [None] * len(prompts)
         for start in range(0, len(order), self.args.batch_size):
             idx = order[start : start + self.args.batch_size]
-            enc = self.tok([self.render(items[i]) for i in idx], return_tensors="pt", padding=True,
+            enc = self.tok([prompts[i] for i in idx], return_tensors="pt", padding=True,
                            add_special_tokens=False).to(self.model.device)
             began = time.time()
             with torch.inference_mode():
@@ -110,12 +111,15 @@ class HFBackend:
             print(f"seed {seed} rows {start + len(idx)}/{len(order)}: {steps} steps in {time.time() - began:.0f}s, "
                   f"peak {torch.cuda.max_memory_allocated() / 2**30:.1f} GiB", file=sys.stderr, flush=True)
             for row, i in zip(out[:, enc["input_ids"].shape[1]:].tolist(), idx, strict=True):
-                thought, visible, truncated = split_completion(row, self.eos_ids, self.open_id, self.close_id)
-                results[i] = {"text": self.tok.decode(visible, skip_special_tokens=True),
-                              "reasoning": self.tok.decode(thought, skip_special_tokens=True),
-                              "completion_tokens": len(thought) + len(visible), "thinking_tokens": len(thought),
-                              "truncated": truncated}
+                results[i] = split_completion(row, self.eos_ids, self.open_id, self.close_id)
         return results
+
+    def generate(self, items, seed, max_new_tokens):
+        rows = self.generate_prompts([self.render(item) for item in items], seed, max_new_tokens)
+        return [{"text": self.tok.decode(visible, skip_special_tokens=True),
+                 "reasoning": self.tok.decode(thought, skip_special_tokens=True),
+                 "completion_tokens": len(thought) + len(visible), "thinking_tokens": len(thought),
+                 "truncated": truncated} for thought, visible, truncated in rows]
 
 
 def main() -> None:

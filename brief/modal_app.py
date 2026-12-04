@@ -5,6 +5,7 @@
     modal run brief/modal_app.py::smoke                    # 20 LoRA steps, then the eval on the adapter
     modal run brief/modal_app.py::train --completions <dirs under brief_eval> --config <yaml> --name <run>
                                         [--selection reliable]
+    modal run brief/modal_app.py::regress [--adapter <path on the volume>]   # the regression check
 
 Needs `modal setup`. No Hugging Face token: the model is public. The GPU type comes from
 BRIEF_GPU (default H100). Results land on the Modal volume `halo-runs` under /mnt/halo/brief_eval.
@@ -65,6 +66,13 @@ def _run(cmd: list[str]) -> dict:
 @app.function(timeout=90 * 60, **common)
 def run_eval(argv: list[str]) -> dict:
     result = _run(["python", "brief/run_eval.py", *argv, "--out", "/mnt/halo/brief_eval"])
+    volume.commit()
+    return result
+
+
+@app.function(timeout=90 * 60, **common)
+def run_regress(argv: list[str]) -> dict:
+    result = _run(["python", "brief/regress.py", *argv, "--out", "/mnt/halo/brief_regress"])
     volume.commit()
     return result
 
@@ -152,6 +160,14 @@ def baseline(set: str = "eval_dev", seeds: str = "0,1,2", thinking: str = "on", 
     if system_prompt:
         argv += ["--system-prompt", system_prompt]
     result = run_eval.remote(argv)
+    print(result["tail"])
+    if result["returncode"] != 0:
+        raise SystemExit(result["returncode"])
+
+
+@app.local_entrypoint()
+def regress(adapter: str = "") -> None:
+    result = run_regress.remote(["--model", MODEL, *(["--adapter", adapter] if adapter else [])])
     print(result["tail"])
     if result["returncode"] != 0:
         raise SystemExit(result["returncode"])

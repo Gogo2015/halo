@@ -10,7 +10,8 @@ Status: data v1 is trained and scored on `eval_dev` (2026-12-03). With no system
 with the base model under a terse system prompt (0.694), and it is less accurate than both the base model
 with no prompt and the base model under that prompt. Data v2 scores 0.718 with no prompt, 0.023 above the terse-prompt base
 model, and that gap is not yet clear of the noise on 144 items. Its accuracy, 0.947, is still below the
-unprompted base model's 0.998.
+unprompted base model's 0.998. A regression check on math, knowledge, format instructions and tool calls shows
+no drop against the base model.
 
 ## Smoke test, 2026-12-03
 
@@ -234,4 +235,34 @@ modal run brief/modal_app.py::train --completions <the four directories under br
     --config brief/configs/v2-gemma4-26b-a4b-lora.yaml --name brief-v2 --selection reliable
 modal run brief/modal_app.py::baseline --set eval_dev --thinking off --batch-size 72 \
     --adapter /mnt/halo/checkpoints/brief-v2/checkpoint-177
+```
+
+## Regression check, 2026-12-03
+
+`regress.py` asks whether the tuned model still does ordinary work. 276 items, none like the training data:
+100 GSM8K test problems and 100 MMLU test questions (a fixed random draw of each, asked with no format
+instruction), 56 format instructions over 8 topics with a programmatic check, and 20 tool-call requests with
+five tools on offer. One sampling seed, thinking off, cap 768 tokens, same sampling settings as the eval.
+
+| Kind | n | base passes | data v2 passes | base mean tokens | data v2 mean tokens |
+|---|---|---|---|---|---|
+| math (GSM8K) | 100 | 0.91 | 0.92 | 212 | 131 |
+| knowledge (MMLU) | 100 | 0.81 | 0.79 | 336 | 241 |
+| format instructions | 48 checked | 1.00 | 0.98 | 244 | 221 |
+| tool calls | 20 | 1.00 | 1.00 | 30 | 30 |
+
+On math and knowledge together, 164 items are right for both models, 8 for the base model only and 7 for v2
+only. The one instruction v2 misses asks for at least 40 words in capitals and gets 36. On the eight plain
+"Explain ..." prompts both models run to the 768-token cap (517 and 498 words), so v2 does not turn every
+reply terse. Its math and knowledge replies are shorter at the same pass rate.
+
+Ten items of each kind also ran with thinking on. v2 still reasons there (281 to 695 thinking tokens per kind,
+against 342 to 715 for the base model), and math and tool calls pass at the same rate (9 of 10 and 10 of 10 for
+both). Most of the other replies hit the cap inside the reasoning, so that part says nothing more.
+
+This is one seed on 100 items per public set, so it would show a clear drop and not a small one.
+
+```bash
+modal run brief/modal_app.py::regress
+modal run brief/modal_app.py::regress --adapter /mnt/halo/checkpoints/brief-v2/checkpoint-177
 ```

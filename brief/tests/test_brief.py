@@ -12,6 +12,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from brief.build_sets import build  # noqa: E402
 from brief.build_train import require_train_only, select_reliable, select_shortest, to_row  # noqa: E402
+from brief.regress import (  # noqa: E402
+    INSTRUCTIONS,
+    TOOLS,
+    chosen_letter,
+    instruction_items,
+    last_number,
+    passes,
+    tool_items,
+)
 from brief.scoring import BUDGETS, extract_answer, is_correct, split_completion, summarize  # noqa: E402
 from brief.tasks import EVAL_FAMILIES, FAMILIES, LEVELS, TRAIN_FAMILIES, _clue_holds, logic_order, make_items  # noqa: E402
 
@@ -188,3 +197,47 @@ def test_training_template_renders_a_row_as_the_thinking_off_prompt_plus_the_rep
     assert row == prompt + reply + "<turn|>\n"
     assert tok.apply_chat_template([user], tokenize=False, add_generation_prompt=True) == prompt
 
+
+def test_regression_answers_are_read_from_ordinary_prose():
+    assert last_number("She pays 3 * $1,250 = $3,750.\n\nSo the total is **$3,750**.") == 3750
+    assert last_number("no figure here") is None
+    assert chosen_letter("Photosynthesis needs light, so the answer is **C**.") == "C"
+    assert chosen_letter("**B. Paris**\n\nA capital is the seat of government.") == "B"
+    assert chosen_letter("D) all of the above") == "D"
+    assert chosen_letter("A common mistake is to pick the first one. The answer is (B).") == "B"
+    assert chosen_letter("It depends on the context.") is None
+
+
+def test_regression_checks_fail_a_terse_reply_and_pass_one_that_follows_the_instruction():
+    items = {i["check"]: i for i in instruction_items()}
+    assert set(items) == set(INSTRUCTIONS)
+    good = {
+        "min_words": " ".join(["word"] * 150),
+        "paragraphs": "One.\n\nTwo.\n\nThree.",
+        "numbered": "1. a\n2. b\n3. c\n4. d\n5. e",
+        "json": '```json\n{"title": "t", "summary": "s", "keywords": ["a", "b", "c"]}\n```',
+        "uppercase": " ".join(["WATER"] * 40) + ".",
+        "ending": "Rain falls, rivers carry it to the sea, and it rises again. That is all.",
+    }
+    bad = {
+        "min_words": " ".join(["word"] * 149),
+        "paragraphs": "One.\n\nTwo.",
+        "numbered": "1. a\n2. b\n3. c\n4. d",
+        "json": '{"title": "t", "summary": "s", "keywords": ["a", "b"]}',
+        "uppercase": " ".join(["Water"] * 40),
+        "ending": "Rain falls and rises again. That is all, more or less.",
+    }
+    for kind in good:
+        assert passes(items[kind], good[kind], good[kind]) is True, kind
+        assert passes(items[kind], bad[kind], bad[kind]) is False, kind
+    assert passes(items["open"], "anything", "anything") is None
+
+
+def test_regression_tool_call_needs_the_right_tool_and_arguments():
+    item = tool_items()[0]  # weather in Oslo, celsius
+    assert {i["gold"]["name"] for i in tool_items()} == {name for name, _, _ in TOOLS}
+    call = '<|tool_call>call:get_weather{city:<|"|>Oslo<|"|>,unit:<|"|>celsius<|"|>}<tool_call|>'
+    assert passes(item, "", call) is True
+    assert passes(item, "", call.replace("Oslo", "Bergen")) is False
+    assert passes(item, "", call.replace("get_weather", "set_timer")) is False
+    assert passes(item, "It is sunny in Oslo, about 12 celsius.", "It is sunny in Oslo, about 12 celsius.") is False
