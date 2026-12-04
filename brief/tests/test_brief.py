@@ -11,7 +11,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from brief.build_sets import build  # noqa: E402
-from brief.build_train import require_train_only, select_shortest, to_row  # noqa: E402
+from brief.build_train import require_train_only, select_reliable, select_shortest, to_row  # noqa: E402
 from brief.scoring import BUDGETS, extract_answer, is_correct, split_completion, summarize  # noqa: E402
 from brief.tasks import EVAL_FAMILIES, FAMILIES, LEVELS, TRAIN_FAMILIES, _clue_holds, logic_order, make_items  # noqa: E402
 
@@ -128,9 +128,9 @@ def test_levels_past_the_fixed_ones_make_longer_scorable_items():
     assert make_items(chains, 9, 2) == make_items(chains, 9, 2, levels=LEVELS)
 
 
-def _sample(item_id, tokens, correct, family="arith_chain", prompt="p"):
+def _sample(item_id, tokens, correct, family="arith_chain", prompt="p", source="terse"):
     return {"id": item_id, "family": family, "level": 1, "prompt": prompt, "text": f" reply {tokens}\n",
-            "completion_tokens": tokens, "correct": correct}
+            "completion_tokens": tokens, "correct": correct, "source": source}
 
 
 def test_selection_keeps_the_shortest_correct_reply_and_drops_unsolved_problems():
@@ -141,6 +141,23 @@ def test_selection_keeps_the_shortest_correct_reply_and_drops_unsolved_problems(
     assert chosen["a"]["completion_tokens"] == 120
     assert to_row(chosen["a"]) == {"messages": [{"role": "user", "content": "p"},
                                                 {"role": "assistant", "content": "reply 120"}]}
+
+
+def test_reliable_selection_skips_a_source_that_missed_the_problem_once():
+    records = [
+        # terse was right both times: its shorter reply wins over the longer source
+        _sample("a", 40, True), _sample("a", 50, True), _sample("a", 200, True, source="long"),
+        # terse was right once and wrong once: the reply comes from the source that was right every time
+        _sample("b", 30, True), _sample("b", 35, False),
+        _sample("b", 180, True, source="long"), _sample("b", 150, True, source="long"),
+        # no source was right every time: the problem is left out
+        _sample("c", 30, True), _sample("c", 30, False),
+        _sample("c", 90, False, source="long"), _sample("c", 95, True, source="long"),
+    ]
+    chosen = select_reliable(records)
+    assert {k: (v["source"], v["completion_tokens"]) for k, v in chosen.items()} == {"a": ("terse", 40),
+                                                                                    "b": ("long", 150)}
+    assert select_shortest(records)["b"]["completion_tokens"] == 30  # the rule it replaces keeps the lucky one
 
 
 def test_training_records_from_the_eval_are_refused():

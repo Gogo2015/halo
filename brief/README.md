@@ -8,7 +8,8 @@ spend fewer completion tokens, reasoning included.
 
 Status: data v1 is trained and scored on `eval_dev` (2026-12-03). With no system prompt it scores 0.699, level
 with the base model under a terse system prompt (0.694), and it is less accurate than both the base model
-with no prompt and the base model under that prompt. It is not a result yet.
+with no prompt and the base model under that prompt. It is not a result yet. Data v2 is trained and scored on one seed only; the
+other two seeds are not run.
 
 ## Smoke test, 2026-12-03
 
@@ -128,8 +129,9 @@ Shortest-correct self-distillation.
 
 1. Sample the base model on fresh train-family problems with thinking off, several sampling seeds, under a
    system prompt that asks for a short reply. `run_eval.py` does this and marks each reply right or wrong.
-2. `build_train.py` keeps, per problem, the correct reply with the fewest tokens. It refuses eval families and
-   any prompt of a fixed set. A row has no system prompt: the tuned model should be short without being asked.
+2. `build_train.py` keeps, per problem, the correct reply with the fewest tokens. With `--selection reliable`
+   (data v2) a prompt's replies to a problem count only when every sample from that prompt is correct, and a
+   problem no prompt got right every time is left out. It refuses eval families and any prompt of a fixed set. A row has no system prompt: the tuned model should be short without being asked.
 3. Halo SFT trains a LoRA on those rows (`configs/v1-gemma4-26b-a4b-lora.yaml`).
 
 Training rows go through `templates/gemma4-thinking-off-sft.jinja`, not the hub template. The hub template opens
@@ -177,4 +179,41 @@ modal run brief/modal_app.py::train --completions <the two directories under bri
 modal run brief/modal_app.py::baseline --set eval_dev --thinking off --batch-size 72 \
     --adapter /mnt/halo/checkpoints/brief-v1/checkpoint-126
 modal run brief/modal_app.py::baseline --set eval_dev --thinking off --batch-size 72 --system-prompt '<terse>'
+```
+
+## Data v2, 2026-12-03, one seed scored
+
+Two changes against v1, made together: the pool gains 360 longer problems (`arith_chain`, `date_offset` and
+`code_trace` at levels 5 to 8, 30 per cell, cap 1,024 tokens), and the selection is `reliable`. The other three
+train families do not grow past level 4.
+
+Sampling of the longer problems, two sampling seeds per prompt:
+
+| System prompt | samples correct | cut at the cap | mean tokens of a correct reply |
+|---|---|---|---|
+| terse | 0.789 | 0.094 | 337 |
+| "Be brief. ..." | 0.804 | 0.121 | 500 |
+
+The two prompts are equally accurate on the train families, so where the terse prompt misses a problem the
+longer one usually misses it too, and the rule mostly drops rows. Of 1,080 problems, 1,060 have a correct reply
+and 979 are chosen: 890 from the terse prompt and 89 from "be brief". The chosen replies average 183 tokens.
+The LoRA trained for 3 epochs, 177 steps, with `max_length` 1,280 (`configs/v2-gemma4-26b-a4b-lora.yaml`).
+
+Scoring stopped after seed 0, so there is no three-seed number and nothing to compare with the bar yet. On
+seed 0 alone, `eval_dev`, thinking off, no system prompt:
+
+| Model | budget_avg_acc | correct within 2,048 | mean tokens |
+|---|---|---|---|
+| data v1, checkpoint-126, seed 0 | 0.690 | 0.889 | 149 |
+| data v2, checkpoint-177, seed 0 | 0.704 | 0.938 | 172 |
+| base, terse prompt, seed 0 | 0.685 | 0.931 | 186 |
+
+```bash
+modal run brief/modal_app.py::baseline --set infamily_test --fresh-seed 4004 --per-cell 30 --seeds 0,1 \
+    --levels 5,6,7,8 --families arith_chain,date_offset,code_trace --thinking off --batch-size 72 \
+    --max-new-tokens 1024 --system-prompt '<prompt>'                                  # once per prompt
+modal run brief/modal_app.py::train --completions <the four directories under brief_eval, comma-separated> \
+    --config brief/configs/v2-gemma4-26b-a4b-lora.yaml --name brief-v2 --selection reliable
+modal run brief/modal_app.py::baseline --set eval_dev --thinking off --batch-size 72 \
+    --adapter /mnt/halo/checkpoints/brief-v2/checkpoint-177
 ```

@@ -1,9 +1,10 @@
-"""Build the SFT set from sampled completions: per problem, the shortest correct reply.
+"""Build the SFT set from sampled completions: per problem, one short correct reply.
 
-    python brief/build_train.py --completions <dir> [<dir> ...] --out <file.jsonl>
+    python brief/build_train.py --completions <dir> [<dir> ...] --out <file.jsonl> [--selection reliable]
 
 Each ``<dir>`` is one output directory of brief/run_eval.py run on fresh train-family items, with one
-``completions_seed*.jsonl`` per sampling seed. A row of the SFT set is the problem as the user turn and the
+``completions_seed*.jsonl`` per sampling seed. A directory holds the samples of one system prompt, and is the
+``source`` of its records. A row of the SFT set is the problem as the user turn and the
 chosen reply as the assistant turn, with no system prompt: the tuned model should be short without being asked.
 Statistics go to ``<file>.stats.json``.
 """
@@ -15,6 +16,7 @@ import hashlib
 import json
 import statistics
 import sys
+from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -35,6 +37,17 @@ def select_shortest(records: list[dict]) -> dict[str, dict]:
         if held is None or record["completion_tokens"] < held["completion_tokens"]:
             best[record["id"]] = record
     return best
+
+
+def select_reliable(records: list[dict]) -> dict[str, dict]:
+    """Like ``select_shortest``, but a source's replies to a problem count only when every one of its samples
+    of that problem is correct. A terse reply that was right by luck is left to a source that shows more
+    working, and a problem no source got right every time is left out."""
+    failed = {(r["id"], r["source"]) for r in records if not r["correct"]}
+    return select_shortest([r for r in records if (r["id"], r["source"]) not in failed])
+
+
+SELECTIONS = {"shortest": select_shortest, "reliable": select_reliable}
 
 
 def require_train_only(records: list[dict], fixed_hashes: set[str]) -> None:
@@ -59,12 +72,14 @@ def stats(records: list[dict], chosen: dict[str, dict]) -> dict:
         correct = [r["completion_tokens"] for r in rows if r["correct"]]
         return {
             "problems": len({r["id"] for r in rows}),
-            "problems_with_a_correct_sample": len(picked),
+            "problems_with_a_correct_sample": len({r["id"] for r in rows if r["correct"]}),
+            "problems_chosen": len(picked),
             "samples": len(rows),
             "samples_correct": len(correct),
             "mean_tokens_correct_samples": statistics.fmean(correct) if correct else None,
             "mean_tokens_chosen": statistics.fmean(r["completion_tokens"] for r in picked) if picked else None,
             "max_tokens_chosen": max((r["completion_tokens"] for r in picked), default=None),
+            "chosen_per_source": dict(Counter(r["source"] for r in picked)),
         }
 
     out = block(records, list(chosen.values()))
@@ -79,21 +94,24 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--completions", nargs="+", required=True, help="run_eval.py output directories")
     ap.add_argument("--out", required=True, help="the SFT set to write, one JSON row per line")
+    ap.add_argument("--selection", default="shortest", choices=sorted(SELECTIONS),
+                    help="shortest: the shortest correct reply. reliable: the same, among the sources whose "
+                         "samples of the problem are all correct")
     args = ap.parse_args()
 
     files = sorted(f for d in args.completions for f in Path(d).glob("completions_seed*.jsonl"))
     if not files:
         raise SystemExit(f"no completions_seed*.jsonl under {args.completions}")
-    records = [json.loads(line) for f in files for line in f.open(encoding="utf-8")]
+    records = [{**json.loads(line), "source": f.parent.name} for f in files for line in f.open(encoding="utf-8")]
     fixed = {json.loads(line)["hash"] for p in (HERE / "data").glob("*.jsonl") for line in p.open(encoding="utf-8")}
     require_train_only(records, fixed)
 
-    chosen = select_shortest(records)
+    chosen = SELECTIONS[args.selection](records)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("".join(json.dumps(to_row(r), ensure_ascii=False) + "\n" for r in chosen.values()),
                    encoding="utf-8", newline="\n")
-    summary = {"files": [str(f) for f in files], **stats(records, chosen)}
+    summary = {"files": [str(f) for f in files], "selection": args.selection, **stats(records, chosen)}
     Path(f"{out}.stats.json").write_text(json.dumps(summary, indent=1), encoding="utf-8", newline="\n")
     print(json.dumps({k: v for k, v in summary.items() if k not in ("files", "by_cell")}, indent=1))
 
