@@ -212,10 +212,11 @@ adapter does not make every reply terse.</p>
 
 <h3>Thinking on</h3>
 <p>Every training row has thinking off, and every number above is thinking off. On the 144 dev problems with
-thinking on, one seed, the base model scores 0.059: it reasons into the 2,049-token cap on 69% of them and
-never answers. The tuned model scores 0.282. It thinks for about half as long (954 tokens against 1,715) and
-answers 86% inside the cap. It was not trained on any reasoning, so this is a side effect. Thinking off is
-still the right setting for these problems: the tuned model scores 0.718 there on the same items.</p>
+thinking on, three seeds, the base model scores 0.055: it reasons into the 2,049-token cap on 72% of them and
+never answers. The tuned model scores 0.290, a lead of 0.235 (+0.217 to +0.252). It thinks for about half as
+long (937 tokens against 1,749) and answers 87% inside the cap. It was not trained on any reasoning, so this
+is a side effect. Thinking off is still the right setting for these problems: the tuned model scores 0.718
+there on the same items.</p>
 
 <h3>Through vLLM</h3>
 <p>The numbers above come from transformers with the adapter loaded through PEFT. A served model goes
@@ -270,10 +271,14 @@ with the prompt removed. Nothing I added on top raised the headline.</p>
 
 <h2>Reproduce</h2>
 <p>Everything runs in Halo's public image <code>public.ecr.aws/whitecircle/halo:hopper-1.3.0</code> on one H100.
-The code is in <code>brief/</code> of the repository.</p>
+The code is in <code>brief/</code> of
+<a href="https://github.com/Gogo2015/halo/tree/work/brief">github.com/Gogo2015/halo</a>, branch
+<code>work</code>. The adapter is <a href="https://huggingface.co/Gogo2015/gemma-4-26B-A4B-it-brief-lora">Gogo2015/gemma-4-26B-A4B-it-brief-lora</a>. The training set, the
+eval sets and every sampled reply are in
+<a href="https://huggingface.co/datasets/Gogo2015/brief-shortest-correct">Gogo2015/brief-shortest-correct</a>.</p>
 <pre><code># score a model: base, then tuned. eval_test, seeds 0 1 2
 python brief/run_eval.py --model google/gemma-4-26B-A4B-it --thinking off --batch-size 72
-python brief/run_eval.py --model google/gemma-4-26B-A4B-it --thinking off --batch-size 72 --adapter ADAPTER_REPO
+python brief/run_eval.py --model google/gemma-4-26B-A4B-it --thinking off --batch-size 72 --adapter Gogo2015/gemma-4-26B-A4B-it-brief-lora
 
 # rebuild the training set from the sampled replies, then train
 python brief/build_train.py --completions &lt;the four sampling folders&gt; --selection reliable --seeds 0 1 --out train.jsonl

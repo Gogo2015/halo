@@ -39,7 +39,7 @@ top_p 0.95, top_k 64. Mean and sample standard deviation over the 3 seeds. Summa
 |---|---|---|---|---|
 | thinking off | 0.440 (0.005) | 0.998 (0.004) | 0.000 | 522 |
 | thinking on, `Reasoning effort: low` | 0.163 (0.010) | 0.630 (0.024) | 0.370 | 1,475 |
-| thinking on | 0.055 (0.004) | 0.276 (0.028) | 0.724 | 1,867 |
+| thinking on | 0.055 (0.004) | 0.275 (0.028) | 0.725 | 1,867 |
 
 - Token means for the two thinking rows are held down by the cap.
 - Every completion that finished with thinking on was correct (119 of 119, and 272 of 272 at low effort). Every
@@ -486,22 +486,24 @@ python brief/compare.py <v2 regress directory> <base regress directory>
 ## Thinking on, 2026-12-04
 
 Every training row has thinking off, and the headline numbers are thinking off. This run asks what the adapter
-does when the caller turns thinking on: `eval_dev`, 144 items, cap 2,049 tokens, reasoning counted. One seed
-for v2, so no spread; the base model's three-seed mean is 0.055.
+does when the caller turns thinking on: `eval_dev`, 144 items, seeds 0 1 2, cap 2,049 tokens, reasoning
+counted.
 
-| Model | Seeds | budget_avg_acc | correct within 2,048 | mean tokens | of which thinking | cut at the cap |
-|---|---|---|---|---|---|---|
-| base | 0 | 0.059 | 0.306 | 1,840 | 1,715 | 0.694 |
-| data v2, checkpoint-177 | 0 | 0.282 | 0.861 | 1,029 | 954 | 0.132 |
+| Model | budget_avg_acc | correct within 2,048 | mean tokens | of which thinking | cut at the cap |
+|---|---|---|---|---|---|
+| base | 0.055 (0.004) | 0.275 (0.028) | 1,867 | 1,749 | 0.725 |
+| data v2, checkpoint-177 | 0.290 (0.007) | 0.868 (0.018) | 1,010 | 937 | 0.130 |
 
-The base model with thinking on reasons through the whole budget on most of these items and never answers.
-v2 thinks for about half as long and answers 86% of them inside the cap; 19 of its 20 misses are replies cut
-at the cap. It was not trained on any reasoning, so this is a side effect and it was not chosen for. With
-thinking off v2 scores 0.718 on the same items, so thinking on is still the wrong setting for this kind of
-problem: it costs six times the tokens and loses accuracy to the cap.
+v2 minus the base model: +0.235 (+0.217 to +0.252) on the headline and +0.593 (+0.530 to +0.655) on accuracy.
+
+The base model with thinking on reasons through the whole budget on most of these items and never answers:
+all 313 of its misses are replies cut at the cap. v2 thinks for about half as long and answers 87% of the
+items inside the cap; 56 of its 57 misses are cut replies. It was not trained on any reasoning, so this is a
+side effect and it was not chosen for. With thinking off v2 scores 0.718 on the same items, so thinking on is
+still the wrong setting for this kind of problem: it costs six times the tokens and loses accuracy to the cap.
 
 ```bash
-modal run brief/modal_app.py::baseline --set eval_dev --seeds 0 --thinking on --batch-size 72 \
+modal run brief/modal_app.py::baseline --set eval_dev --seeds 0,1,2 --thinking on --batch-size 72 \
     --adapter /mnt/halo/checkpoints/brief-v2/checkpoint-177
 ```
 
