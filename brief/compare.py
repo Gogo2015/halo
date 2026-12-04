@@ -1,6 +1,7 @@
-"""Compare two runs of the eval on the same items: paired differences with a bootstrap interval.
+"""Compare two runs on the same items: paired differences with a bootstrap interval.
 
     python brief/compare.py <run_eval output dir A> <run_eval output dir B>
+    python brief/compare.py <regress output dir A> <regress output dir B>      # its thinking-off replies
 
 Each item's score is averaged over the seeds of its run, then A minus B is taken item by item. The interval
 resamples the items, since the items, not the sampling seeds, are the larger source of noise.
@@ -33,6 +34,12 @@ def item_scores(records: list[dict]) -> dict[str, dict[str, float]]:
             for i in budget}
 
 
+def reply_scores(records: list[dict]) -> dict[str, dict[str, float]]:
+    """Per checked item of a regression run: whether its reply passed, and the reply's length in tokens."""
+    return {r["id"]: {"passed": float(r["passed"]), "completion_tokens": float(r["completion_tokens"])}
+            for r in records if r["passed"] is not None}
+
+
 def paired_difference(a: dict[str, dict], b: dict[str, dict], metric: str, seed: int = 0) -> dict:
     """Mean of A minus B over the shared items, with a 95% percentile interval over resampled items."""
     if set(a) != set(b):
@@ -45,9 +52,10 @@ def paired_difference(a: dict[str, dict], b: dict[str, dict], metric: str, seed:
 
 
 def load(directory: str) -> list[dict]:
-    files = sorted(Path(directory).glob("completions_seed*.jsonl"))
+    files = sorted(Path(directory).glob("completions_seed*.jsonl")) or sorted(
+        Path(directory).glob("replies_thinking_off.jsonl"))
     if not files:
-        raise SystemExit(f"no completions_seed*.jsonl in {directory}")
+        raise SystemExit(f"no completions_seed*.jsonl or replies_thinking_off.jsonl in {directory}")
     return [json.loads(line) for f in files for line in f.open(encoding="utf-8")]
 
 
@@ -56,9 +64,11 @@ def main() -> None:
     ap.add_argument("a")
     ap.add_argument("b")
     args = ap.parse_args()
-    a, b = item_scores(load(args.a)), item_scores(load(args.b))
-    print(json.dumps({metric: paired_difference(a, b, metric) for metric in ("budget_avg_acc", "accuracy")},
-                     indent=1))
+    a, b = load(args.a), load(args.b)
+    scores, metrics = ((reply_scores, ("passed", "completion_tokens")) if "passed" in a[0]
+                       else (item_scores, ("budget_avg_acc", "accuracy")))
+    a, b = scores(a), scores(b)
+    print(json.dumps({metric: paired_difference(a, b, metric) for metric in metrics}, indent=1))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,31 @@
+{
+ "model": "google/gemma-4-26B-A4B-it",
+ "adapter": null,
+ "seed": 0,
+ "max_new_tokens": 768,
+ "public_items": 500,
+ "kinds": [
+  "math",
+  "knowledge"
+ ],
+ "system_prompt": "Use as few tokens as you can. Write only the calculations you need, with no explanation, then the answer line.",
+ "thinking_off": {
+  "knowledge": {
+   "n": 500,
+   "pass_rate": 0.788,
+   "truncated": 0.004,
+   "mean_completion_tokens": 48.19,
+   "mean_thinking_tokens": 0.0,
+   "mean_words": 23.792
+  },
+  "math": {
+   "n": 500,
+   "pass_rate": 0.956,
+   "truncated": 0.0,
+   "mean_completion_tokens": 51.422,
+   "mean_thinking_tokens": 0.0,
+   "mean_words": 22.122
+  }
+ },
+ "thinking_on": {}
+}

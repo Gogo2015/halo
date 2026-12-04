@@ -1,7 +1,8 @@
 # Data v1: LoRA on Gemma 4 26B-A4B, one GPU, on the shortest correct reply per train-family problem
 # (brief/build_train.py). Launch (inside the Halo image):
 #   halo launch sft brief/configs/v1-gemma4-26b-a4b-lora.yaml -n 1 --output_dir=<dir> --report_to=none
-# brief/modal_app.py::train writes the dataset below before the launch.
+# The dataset below is in the repository. brief/modal_app.py::train rebuilds it from the sampled replies
+# before the launch.
 
 # --- Model ---
 model_name_or_path: google/gemma-4-26B-A4B-it
@@ -9,7 +10,7 @@ moe_balancing: none
 
 # --- Dataset ---
 dataset:
-- /mnt/halo/data/brief-v1_sft.jsonl
+- brief/train/brief-v1_sft.jsonl
 conversation_field: messages
 
 # --- Attention ---

@@ -12,6 +12,7 @@ It prints pass rates and reply lengths per kind and writes every reply to ``--ou
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import random
 import re
@@ -23,7 +24,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from brief.run_eval import HFBackend  # noqa: E402
 
-N_PUBLIC = 100  # items drawn from each public set
+N_PUBLIC = 100  # items drawn from each public set by default
+KINDS = ("math", "knowledge", "instruct", "tool")
 PUBLIC_SEED = 0
 
 TOPICS = ["how vaccines train the immune system", "why the Roman Empire declined", "how a bill becomes law in the "
@@ -162,8 +164,8 @@ def tool_items() -> list[dict]:
             for n, (request, name, values) in enumerate(TOOL_REQUESTS)]
 
 
-def public_items() -> list[dict]:
-    """GSM8K and MMLU test items, a fixed random draw of each, asked with no format instruction."""
+def public_items(n: int = N_PUBLIC) -> list[dict]:
+    """``n`` GSM8K and ``n`` MMLU test items, a fixed random draw of each, asked with no format instruction."""
     from datasets import load_dataset  # noqa: PLC0415 - only the GPU job needs the datasets library
 
     rng = random.Random(PUBLIC_SEED)
@@ -171,9 +173,9 @@ def public_items() -> list[dict]:
     items = [{"id": f"math-{i}", "kind": "math", "check": "number",
               "gold": float(math[i]["answer"].split("####")[-1].strip().replace(",", "")),
               "messages": [{"role": "user", "content": math[i]["question"]}]}
-             for i in sorted(rng.sample(range(len(math)), N_PUBLIC))]
+             for i in sorted(rng.sample(range(len(math)), n))]
     mmlu = load_dataset("cais/mmlu", "all", split="test")
-    for i in sorted(rng.sample(range(len(mmlu)), N_PUBLIC)):
+    for i in sorted(rng.sample(range(len(mmlu)), n)):
         row = mmlu[i]
         choices = "\n".join(f"{letter}. {choice}" for letter, choice in zip("ABCD", row["choices"], strict=True))
         items.append({"id": f"knowledge-{i}", "kind": "knowledge", "check": "choice", "gold": "ABCD"[row["answer"]],
@@ -204,9 +206,12 @@ def summarize(records: list[dict]) -> dict:
     return out
 
 
-def run(backend: HFBackend, items: list[dict], thinking: bool, seed: int, max_new_tokens: int) -> list[dict]:
+def run(backend: HFBackend, items: list[dict], thinking: bool, seed: int, max_new_tokens: int,
+        system_prompt: str | None = None) -> list[dict]:
     schemas = tool_schemas()
-    prompts = [backend.tok.apply_chat_template(item["messages"], tools=schemas if item.get("tools") else None,
+    system = [{"role": "system", "content": system_prompt}] if system_prompt else []
+    prompts = [backend.tok.apply_chat_template([*system, *item["messages"]],
+                                               tools=schemas if item.get("tools") else None,
                                                tokenize=False, add_generation_prompt=True, enable_thinking=thinking)
                for item in items]
     records = []
@@ -230,20 +235,32 @@ def main() -> None:
     ap.add_argument("--thinking-on-items", type=int, default=10,
                     help="items of each kind that also run with thinking on")
     ap.add_argument("--batch-size", type=int, default=72)
+    ap.add_argument("--public-items", type=int, default=N_PUBLIC, help="items drawn from each of GSM8K and MMLU")
+    ap.add_argument("--kinds", nargs="+", choices=KINDS, default=list(KINDS), help="kinds of items to run")
+    ap.add_argument("--system-prompt", default=None, help="system turn put before every item")
     ap.add_argument("--out", default="/tmp/brief_regress", help="directory for the replies and the summary")
     args = ap.parse_args()
 
-    items = public_items() + instruction_items() + tool_items()
-    subset = [item for kind in ("math", "knowledge", "instruct", "tool")
+    items = [i for i in public_items(args.public_items) + instruction_items() + tool_items()
+             if i["kind"] in args.kinds]
+    subset = [item for kind in KINDS
               for item in [i for i in items if i["kind"] == kind][: args.thinking_on_items]]
     backend = HFBackend(argparse.Namespace(model=args.model, adapter=args.adapter, chat_template=None,
                                            batch_size=args.batch_size))
     name = "-".join(Path(args.adapter).parts[-2:]) if args.adapter else Path(args.model).name
-    out_dir = Path(args.out) / f"{name}-regress"
+    tag = f"{name}-regress"  # the default run keeps this name; any other setting is spelled out after it
+    if args.public_items != N_PUBLIC:
+        tag += f"-n{args.public_items}"
+    if args.kinds != list(KINDS):
+        tag += "-" + "_".join(args.kinds)
+    if args.system_prompt:
+        tag += f"-sys_{hashlib.sha256(args.system_prompt.encode()).hexdigest()[:8]}"
+    out_dir = Path(args.out) / tag
     out_dir.mkdir(parents=True, exist_ok=True)
-    summary = {"model": args.model, "adapter": args.adapter, "seed": args.seed, "max_new_tokens": args.max_new_tokens}
+    summary = {"model": args.model, "adapter": args.adapter, "seed": args.seed, "max_new_tokens": args.max_new_tokens,
+               "public_items": args.public_items, "kinds": args.kinds, "system_prompt": args.system_prompt}
     for label, chosen, thinking in (("thinking_off", items, False), ("thinking_on", subset, True)):
-        records = run(backend, chosen, thinking, args.seed, args.max_new_tokens)
+        records = run(backend, chosen, thinking, args.seed, args.max_new_tokens, args.system_prompt)
         (out_dir / f"replies_{label}.jsonl").write_text(
             "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records), encoding="utf-8", newline="\n")
         summary[label] = summarize(records)

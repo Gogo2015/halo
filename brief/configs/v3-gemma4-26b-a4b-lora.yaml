@@ -2,7 +2,8 @@
 # "be brief" replies the sampling cap cut were sampled again with room to finish (README, "Data v3").
 # Launch (inside the Halo image):
 #   halo launch sft brief/configs/v3-gemma4-26b-a4b-lora.yaml -n 1 --output_dir=<dir> --report_to=none
-# brief/modal_app.py::train writes the dataset below before the launch.
+# The dataset below is in the repository. brief/modal_app.py::train rebuilds it from the sampled replies
+# before the launch.
 
 # --- Model ---
 model_name_or_path: google/gemma-4-26B-A4B-it
@@ -10,7 +11,7 @@ moe_balancing: none
 
 # --- Dataset ---
 dataset:
-- /mnt/halo/data/brief-v3_sft.jsonl
+- brief/train/brief-v3_sft.jsonl
 conversation_field: messages
 
 # --- Attention ---

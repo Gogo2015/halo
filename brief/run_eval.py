@@ -3,6 +3,7 @@
     python brief/run_eval.py --model google/gemma-4-26B-A4B-it
     python brief/run_eval.py --model google/gemma-4-26B-A4B-it --adapter <hub repo or path>
     python brief/run_eval.py --model google/gemma-4-26B-A4B-it --fresh-seed 777      # new items, same kind
+    python brief/run_eval.py --model <name> --backend served --base-url http://<host>:8000/v1 --thinking off
 
 It prints one JSON summary and writes every completion to ``--out`` (outside the repository by default), so
 failures can be read one by one. The headline number is ``budget_avg_acc`` (see brief/scoring.py). Sampling
@@ -17,6 +18,8 @@ import json
 import random
 import sys
 import time
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -127,6 +130,38 @@ class HFBackend:
                  "truncated": truncated} for thought, visible, truncated in rows]
 
 
+class ServedBackend:
+    """A model behind an OpenAI-compatible chat endpoint (vLLM), thinking off. The server renders the prompt and
+    counts the tokens, and ``--batch-size`` is the number of requests in flight. Its ``usage`` figure counts the
+    end token of a finished reply, which the transformers backend does not, so one token comes off there."""
+
+    def __init__(self, args):
+        self.args = args
+
+    def ask(self, item, seed, max_new_tokens):
+        system = [{"role": "system", "content": self.args.system_prompt}] if self.args.system_prompt else []
+        body = {"model": self.args.served_model, "messages": [*system, {"role": "user", "content": item["prompt"]}],
+                "max_tokens": max_new_tokens, "seed": seed, "temperature": SAMPLING["temperature"],
+                "top_p": SAMPLING["top_p"], "top_k": SAMPLING["top_k"], "min_p": 0.0, "repetition_penalty": 1.0,
+                "chat_template_kwargs": {"enable_thinking": False}}
+        request = urllib.request.Request(f"{self.args.base_url}/chat/completions", data=json.dumps(body).encode(),
+                                         headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=3600) as response:  # noqa: S310 - the address is the caller's
+            reply = json.load(response)
+        choice = reply["choices"][0]
+        if choice["message"].get("reasoning"):
+            raise RuntimeError("the server returned reasoning for a request with thinking off")
+        truncated = choice["finish_reason"] == "length"
+        return {"text": choice["message"]["content"] or "", "reasoning": "",
+                "completion_tokens": reply["usage"]["completion_tokens"] - (0 if truncated else 1),
+                "thinking_tokens": 0, "truncated": truncated}
+
+    def generate(self, items, seed, max_new_tokens):
+        with ThreadPoolExecutor(self.args.batch_size) as pool:  # one request seed per (sampling seed, item)
+            return list(pool.map(lambda numbered: self.ask(numbered[1], seed * 1_000_000 + numbered[0], max_new_tokens),
+                                 enumerate(items)))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--model", required=True, help="Hub ID or path of the base model")
@@ -149,14 +184,20 @@ def main() -> None:
                     help="generation cap. The default is one past the largest budget: room for the end token of a "
                          "reply that uses the whole budget, and no metric reads anything longer")
     ap.add_argument("--batch-size", type=int, default=16)
-    ap.add_argument("--backend", default="hf", choices=["hf", "mock"])
+    ap.add_argument("--backend", default="hf", choices=["hf", "served", "mock"])
+    ap.add_argument("--base-url", default="http://127.0.0.1:8000/v1", help="the served backend's endpoint")
+    ap.add_argument("--served-model", default=None, help="model name the server answers to; --model when omitted")
     ap.add_argument("--out", default="/tmp/brief_eval", help="directory for completions and the summary")
     args = ap.parse_args()
     if args.fresh_seed is None and (args.families or args.levels != list(LEVELS)):
         ap.error("--levels and --families shape fresh items, so they need --fresh-seed")
+    if args.backend == "served" and (args.thinking == "on" or args.adapter or args.chat_template):
+        ap.error("the served backend scores thinking off; the server holds the adapter and the chat template")
+    args.served_model = args.served_model or args.model
 
     items = load_items(args)
-    backend = MockBackend() if args.backend == "mock" else HFBackend(args)
+    backends = {"mock": MockBackend, "served": lambda: ServedBackend(args), "hf": lambda: HFBackend(args)}
+    backend = backends[args.backend]()
     fresh = f"fresh{args.fresh_seed}" + ("_train" if args.set == "infamily_test" else "")
     # an adapter is named by its last two path parts: the run and its checkpoint
     name = "-".join(Path(args.adapter).parts[-2:]) if args.adapter else Path(args.model).name
@@ -166,6 +207,8 @@ def main() -> None:
         tag += f"-sys_{hashlib.sha256(args.system_prompt.encode()).hexdigest()[:8]}"
     if args.families or args.levels != list(LEVELS):
         tag += "-L" + "_".join(map(str, args.levels)) + ("-" + "_".join(args.families) if args.families else "")
+    if args.backend == "served":  # the same model scored through another engine is another run
+        tag += "-served"
     if args.ids:
         tag += f"-ids_{hashlib.sha256(' '.join(sorted(args.ids)).encode()).hexdigest()[:8]}"
     out_dir = Path(args.out) / tag
@@ -189,7 +232,8 @@ def main() -> None:
         per_seed[seed]["seconds"] = round(time.time() - started, 1)
 
     summary = {
-        "model": args.model, "adapter": args.adapter, "set": args.set, "fresh_seed": args.fresh_seed,
+        "model": args.model, "adapter": args.adapter, "backend": args.backend, "set": args.set,
+        "fresh_seed": args.fresh_seed,
         "n_items": len(items), "seeds": args.seeds, "thinking": args.thinking, "effort": args.effort,
         "chat_template": args.chat_template, "max_new_tokens": args.max_new_tokens, "sampling": SAMPLING,
         "system_prompt": args.system_prompt, "levels": args.levels, "families": args.families, "ids": args.ids,

@@ -6,11 +6,17 @@ Goal: the same answers in fewer generated tokens. A local model that reasons for
 needs 200 is slow for no gain. The tuned model should keep the base model's accuracy on multi-step problems and
 spend fewer completion tokens, reasoning included.
 
-Status, 2026-12-04: data v2 is the candidate. On `eval_test` (480 items, one seed, no system prompt) it scores
-0.739, against 0.432 for the base model, 0.617 for the base model under a "be brief" system prompt and 0.697
-under a terse one. It is correct on 0.983 of the items and the unprompted base model on 0.988. On 432 other
-fresh items the accuracy gap is wider, 0.969 against 0.998. A regression check on math, knowledge, format
-instructions and tool calls shows no drop. Data v1 and data v3 scored below v2.
+Status, 2026-12-04: data v2 is the candidate. On `eval_test` (480 items, three seeds, no system prompt) it
+scores 0.726, against 0.434 for the base model, 0.615 for the base model under a "be brief" system prompt and
+0.696 under a terse one. It writes 175 tokens a reply against 524. It is correct on 0.968 of the items and the
+unprompted base model on 0.992. That gap is clear of the noise, and 432 other fresh items show the same one.
+Through vLLM the merged model scores 0.731 against 0.434. On 500 GSM8K and 500 MMLU questions its pass rate is
+inside the noise of the base model's, with a third and a quarter fewer tokens. A regression check on format
+instructions and tool calls shows no drop. Data v1 scores the same as v2 on the headline and is less accurate,
+and data v3 scored below v2.
+
+The sets the configs train on are in `train/`, the eval sets in `data/`, and a summary of every run in
+`results/`. The writeup is `competition/space/index.html`.
 
 ## Smoke test, 2026-12-03
 
@@ -113,15 +119,40 @@ python brief/run_eval.py --model google/gemma-4-26B-A4B-it --fresh-seed 777
 python -m pytest brief/tests -q                                      # CPU tests
 ```
 
-The base model is scored four ways: thinking on, thinking off, thinking on with Halo's
-`Reasoning effort: low` line, and thinking off with a "be brief" system prompt. The baseline in the manifest is
-the best of them on `eval_dev`. A tuned model has to beat a prompt change, not only the default.
+The base model is scored five ways: thinking on, thinking on with Halo's `Reasoning effort: low` line,
+thinking off, and thinking off under two system prompts that ask for a short reply. The baseline in the
+manifest is thinking off with no system prompt, which is what the eval command gives for the base model and
+the best of the three settings that need no prompt. The two prompted scores are listed beside it. A tuned
+model has to beat a prompt change, not only the default.
+
+The judged command, inside the Halo image, from the root of the checkout:
+
+```bash
+python brief/run_eval.py --model google/gemma-4-26B-A4B-it --thinking off --batch-size 72        # base model
+python brief/run_eval.py --model google/gemma-4-26B-A4B-it --thinking off --batch-size 72 \
+    --adapter <adapter: a Hub ID or a directory>                                                 # tuned model
+```
+
+It scores `eval_test` on seeds 0 1 2 and writes completions and `summary.json` under `/tmp/brief_eval`. On one
+H100 a seed takes about 27 minutes for the base model and 20 for the tuned one.
 
 ## On Modal
 
+`modal_app.py` runs each step in Halo's public image on one H100, with results on the volume `halo-runs`:
+
 ```bash
-modal run brief/modal_app.py::baseline      # base model on eval_dev, 3 seeds
+modal run brief/modal_app.py::baseline      # the eval: base model on eval_dev, 3 seeds. --adapter for a tuned one
 modal run brief/modal_app.py::smoke         # 20 LoRA steps, then the eval with the adapter
+modal run brief/modal_app.py::train         # build a training set from sampled replies, then Halo SFT
+modal run brief/modal_app.py::regress       # GSM8K, MMLU, format instructions and tool calls
+modal run brief/modal_app.py::merge         # fold an adapter into the base weights
+modal run brief/modal_app.py::served        # the eval through Halo's vLLM image
+```
+
+Training needs no Modal. Inside the Halo image, from the root of the checkout:
+
+```bash
+halo launch sft brief/configs/v2-gemma4-26b-a4b-lora.yaml -n 1 --output_dir=/tmp/brief-v2 --report_to=none
 ```
 
 ## Method, data v1
@@ -350,50 +381,199 @@ python brief/compare.py <v3 output directory> <v2 output directory>
 
 ## Data v2 on eval_test, 2026-12-04
 
-`eval_test` was not used for any choice before this run. 480 items, thinking off, one sampling seed (seed 0),
-so there is no spread over seeds in this table. The eval's default is three seeds.
+`eval_test` was not used for any choice before this run. 480 items, thinking off, sampling seeds 0 1 2, mean
+and sample standard deviation over the seeds. Seed 0 ran first, and seeds 1 and 2 in later jobs with
+`--seeds 1,2`; `results/eval_test/*/summary.json` is built from the three completion files with the eval's
+own `summarize` and `across_seeds`.
 
 | Model | System prompt | budget_avg_acc | correct within 2,048 | mean tokens |
 |---|---|---|---|---|
-| base | none | 0.432 | 0.988 | 527 |
-| base | "Be brief. ..." | 0.617 | 0.983 | 267 |
-| base | terse | 0.697 | 0.938 | 170 |
-| data v2, checkpoint-177 | none | 0.739 | 0.983 | 173 |
+| base | none | 0.434 (0.003) | 0.992 (0.006) | 524 |
+| base | "Be brief. ..." | 0.615 (0.002) | 0.983 (0.002) | 263 |
+| base | terse | 0.696 (0.005) | 0.942 (0.007) | 174 |
+| data v2, checkpoint-177 | none | 0.726 (0.011) | 0.968 (0.015) | 175 |
 
-Correct within each budget:
+Correct within each budget, mean over the seeds:
 
 | Model | System prompt | 64 | 128 | 256 | 512 | 1,024 | 2,048 |
 |---|---|---|---|---|---|---|---|
-| base | none | 0.000 | 0.000 | 0.052 | 0.615 | 0.938 | 0.988 |
-| base | "Be brief. ..." | 0.033 | 0.154 | 0.640 | 0.910 | 0.979 | 0.983 |
-| base | terse | 0.152 | 0.473 | 0.796 | 0.892 | 0.931 | 0.938 |
-| data v2, checkpoint-177 | none | 0.194 | 0.506 | 0.844 | 0.927 | 0.981 | 0.983 |
+| base | none | 0.000 | 0.000 | 0.050 | 0.615 | 0.947 | 0.992 |
+| base | "Be brief. ..." | 0.034 | 0.162 | 0.622 | 0.910 | 0.977 | 0.983 |
+| base | terse | 0.156 | 0.466 | 0.793 | 0.888 | 0.933 | 0.942 |
+| data v2, checkpoint-177 | none | 0.191 | 0.490 | 0.833 | 0.915 | 0.960 | 0.968 |
 
-Differences per item from `compare.py`, with a 95% interval from 10,000 resamples of the 480 items:
+![Correct within a token budget, eval_test](results/eval_test/budget_curve.svg)
+
+Differences per item, averaged over the seeds, from `compare.py`, with a 95% interval from 10,000 resamples
+of the 480 items:
 
 | Difference, v2 minus | budget_avg_acc | correct within 2,048 |
 |---|---|---|
-| base with no prompt | +0.307 (+0.293 to +0.321) | -0.004 (-0.019 to +0.010) |
-| base with "be brief" | +0.123 (+0.109 to +0.137) | 0.000 (-0.015 to +0.015) |
-| base with the terse prompt | +0.042 (+0.023 to +0.063) | +0.046 (+0.023 to +0.071) |
+| base with no prompt | +0.292 (+0.279 to +0.305) | -0.024 (-0.035 to -0.013) |
+| base with "be brief" | +0.112 (+0.099 to +0.124) | -0.015 (-0.028 to -0.002) |
+| base with the terse prompt | +0.030 (+0.017 to +0.044) | +0.026 (+0.009 to +0.044) |
 
-v2 with no system prompt is ahead of the terse prompt at every budget, and ahead of "be brief" at every budget
-up to 1,024; at 2,048 those two are level. The terse prompt gets its short replies by giving up accuracy
-(0.750 correct on `schedule`), and v2 does not (0.975).
+v2 with no system prompt is ahead of all three at 64, 128 and 256 tokens, and ahead of the terse prompt at
+every budget. At 512 it is level with the "be brief" prompt (0.915 against 0.910). It is not free. At 1,024
+and 2,048 the "be brief" prompt is ahead of it, and at 2,048 so is the unprompted base model: v2 is 2.4 points
+less accurate than the base model, and the interval stays below zero. Seed 0 alone showed 0.4 points, by
+luck: v2's accuracy on the three seeds is 0.983, 0.967 and 0.954.
+
+Where v2 loses accuracy: `ledger` 0.933, `logic_order` 0.954, `grid_walk` 0.958 and `schedule` 0.963, and by
+level 0.983, 0.981, 0.972 and 0.936. `seq_next` and `unit_rate` stay at 1.000. The terse prompt loses more and
+mostly in one place, 0.771 on `schedule`. The base model misses 12 of its 1,440 replies, and 7 of those are
+cut at the 2,049-token cap.
 
 The unprompted base model was also scored on the 432 fresh items of the earlier section, seed 0: 0.437, 0.998
 correct, 521 tokens. Against it v2 (two seeds) leads by 0.302 (+0.285 to +0.318) and is 2.9 points less
-accurate (-0.043 to -0.016). So the two item sets disagree on what v2 costs in accuracy: 0.4 points on
-`eval_test`, inside the noise, and 2.9 points on the fresh items, outside it. On `eval_test` the base model
-loses 3 of its 6 misses to the 2,049-token cap.
+accurate (-0.043 to -0.016). The two item sets agree on what v2 costs.
 
 ```bash
-modal run brief/modal_app.py::baseline --set eval_test --seeds 0 --thinking off --batch-size 72
-modal run brief/modal_app.py::baseline --set eval_test --seeds 0 --thinking off --batch-size 72 \
+modal run brief/modal_app.py::baseline --set eval_test --seeds 0,1,2 --thinking off --batch-size 72
+modal run brief/modal_app.py::baseline --set eval_test --seeds 0,1,2 --thinking off --batch-size 72 \
     --system-prompt '<be brief>'                                                      # and '<terse>'
-modal run brief/modal_app.py::baseline --set eval_test --seeds 0 --thinking off --batch-size 72 \
+modal run brief/modal_app.py::baseline --set eval_test --seeds 0,1,2 --thinking off --batch-size 72 \
     --adapter /mnt/halo/checkpoints/brief-v2/checkpoint-177
 modal run brief/modal_app.py::baseline --set eval_dev --fresh-seed 777 --per-cell 18 --seeds 0 --thinking off \
     --batch-size 72
 python brief/compare.py <v2 output directory> <base output directory>
+python brief/plot_budget_curve.py --out brief/results/eval_test/budget_curve.svg \
+    --run "<label>=<output directory>"                                                # once per curve
+```
+
+## GSM8K and MMLU, 500 questions each, 2026-12-04
+
+The regression check above has 100 questions per public set. This run has 500 GSM8K test problems and 500 MMLU
+test questions (`regress.py --public-items 500 --kinds math knowledge`), asked with no format instruction, one
+sampling seed, thinking off, cap 768 tokens. Nothing in the training data looks like either set.
+
+| Kind | Model | System prompt | passes | mean tokens | median tokens |
+|---|---|---|---|---|---|
+| math (GSM8K) | base | none | 0.910 | 219 | 204 |
+| math (GSM8K) | base | terse | 0.956 | 51 | 44 |
+| math (GSM8K) | data v2 | none | 0.920 | 147 | 134 |
+| knowledge (MMLU) | base | none | 0.822 | 336 | 310 |
+| knowledge (MMLU) | base | terse | 0.788 | 48 | 22 |
+| knowledge (MMLU) | data v2 | none | 0.808 | 246 | 230 |
+
+Differences per question from `compare.py`, with a 95% interval from 10,000 resamples of the 500 questions:
+
+| Difference, v2 minus | Kind | passes | tokens |
+|---|---|---|---|
+| base with no prompt | math | +0.010 (-0.008 to +0.030) | -72 (-76 to -67) |
+| base with no prompt | knowledge | -0.014 (-0.040 to +0.012) | -90 (-96 to -85) |
+| base with the terse prompt | math | -0.036 (-0.060 to -0.012) | +96 (+91 to +101) |
+| base with the terse prompt | knowledge | +0.020 (-0.014 to +0.054) | +197 (+187 to +208) |
+
+Against the unprompted base model v2 writes a third fewer tokens on GSM8K and a quarter fewer on MMLU, and its
+pass rate is inside the noise on both. The habit carries to questions that are not like the training problems,
+at a smaller size: on the eval families v2 writes a third of the base model's tokens.
+
+On these sets the terse prompt does better than v2. It answers GSM8K in 51 tokens and passes more often than
+either model (0.956), and it answers MMLU in 48. So on short, familiar questions a system prompt is the
+cheaper tool. v2's case is the multi-step problems of the eval, where the same prompt costs five points of
+accuracy, and the setting where the caller cannot set a system prompt.
+
+```bash
+modal run brief/modal_app.py::regress --public-items 500 --kinds math,knowledge --thinking-on-items 0
+modal run brief/modal_app.py::regress --public-items 500 --kinds math,knowledge --thinking-on-items 0 \
+    --adapter /mnt/halo/checkpoints/brief-v2/checkpoint-177
+modal run brief/modal_app.py::regress --public-items 500 --kinds math,knowledge --thinking-on-items 0 \
+    --system-prompt '<terse>'
+python brief/compare.py <v2 regress directory> <base regress directory>
+```
+
+## Thinking on, 2026-12-04
+
+Every training row has thinking off, and the headline numbers are thinking off. This run asks what the adapter
+does when the caller turns thinking on: `eval_dev`, 144 items, cap 2,049 tokens, reasoning counted. One seed
+for v2, so no spread; the base model's three-seed mean is 0.055.
+
+| Model | Seeds | budget_avg_acc | correct within 2,048 | mean tokens | of which thinking | cut at the cap |
+|---|---|---|---|---|---|---|
+| base | 0 | 0.059 | 0.306 | 1,840 | 1,715 | 0.694 |
+| data v2, checkpoint-177 | 0 | 0.282 | 0.861 | 1,029 | 954 | 0.132 |
+
+The base model with thinking on reasons through the whole budget on most of these items and never answers.
+v2 thinks for about half as long and answers 86% of them inside the cap; 19 of its 20 misses are replies cut
+at the cap. It was not trained on any reasoning, so this is a side effect and it was not chosen for. With
+thinking off v2 scores 0.718 on the same items, so thinking on is still the wrong setting for this kind of
+problem: it costs six times the tokens and loses accuracy to the cap.
+
+```bash
+modal run brief/modal_app.py::baseline --set eval_dev --seeds 0 --thinking on --batch-size 72 \
+    --adapter /mnt/halo/checkpoints/brief-v2/checkpoint-177
+```
+
+## Which of v2's two changes helped, 2026-12-04
+
+v2 changed two things against v1 at once: 360 longer problems in the pool, and the `reliable` selection. One
+more run separates them. It takes the v2 pool and the v1 rule, the shortest correct reply with no reliability
+test (`build_train.py --selection shortest --seeds 0 1`): 1,060 rows, mean 206 tokens, 3 epochs, 210 steps
+(`configs/v2-shortest-gemma4-26b-a4b-lora.yaml`). v1 itself had not been scored on the fresh items either.
+
+The 432 fresh items, thinking off, no system prompt, sampling seeds 0 and 1:
+
+| Training set | pool | rule | rows | budget_avg_acc | correct within 2,048 | mean tokens |
+|---|---|---|---|---|---|---|
+| v1, checkpoint-126 | 720 problems | shortest | 714 | 0.741 (0.002) | 0.953 (0.002) | 147 |
+| the extra run, checkpoint-210 | 1,080 problems | shortest | 1,060 | 0.732 (0.008) | 0.951 (0.000) | 154 |
+| v2, checkpoint-177 | 1,080 problems | reliable | 979 | 0.739 (0.004) | 0.969 (0.002) | 162 |
+
+| Difference | what it isolates | budget_avg_acc | correct within 2,048 |
+|---|---|---|---|
+| the extra run minus v1 | the longer problems | -0.009 (-0.025 to +0.007) | -0.001 (-0.020 to +0.017) |
+| v2 minus the extra run | the reliable rule | +0.007 (-0.008 to +0.022) | +0.017 (0.000 to +0.036) |
+| v2 minus v1 | both | -0.002 (-0.016 to +0.012) | +0.016 (0.000 to +0.032) |
+
+Neither change moved the headline: the three sets score the same within the noise. The longer problems alone
+did nothing. The reliable rule is where v2's accuracy comes from, 1.7 points, with an interval that ends at
+zero. Its replies are 8 tokens longer, so the headline stays where it was. v2 stays the candidate
+because the task is the same answers in fewer tokens, and at an equal headline it is the most accurate of the
+three. On `eval_dev` v2 led v1 by 0.019 on the headline, inside that set's noise; these 432 items say that
+lead was not real.
+
+The fixed part of the method does the work: the base model's short correct replies, trained on with the system
+prompt removed. All three sets beat the terse prompt on these items (0.708).
+
+```bash
+modal run brief/modal_app.py::train --completions <the four directories under brief_eval, comma-separated> \
+    --config brief/configs/v2-shortest-gemma4-26b-a4b-lora.yaml --name brief-v2-shortest --seeds 0,1
+modal run brief/modal_app.py::baseline --set eval_dev --fresh-seed 777 --per-cell 18 --seeds 0,1 --thinking off \
+    --batch-size 72 --adapter /mnt/halo/checkpoints/brief-v2-shortest/checkpoint-210  # and brief-v1/checkpoint-126
+python brief/compare.py <one output directory> <the other>
+```
+
+## Through vLLM, 2026-12-04
+
+The numbers above come from transformers `generate` with the adapter loaded through PEFT. A served model goes
+through another engine, so this run repeats `eval_test` through Halo's vLLM image
+(`public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0`, vLLM 0.32.0, `--moe-backend triton`, one H100) with
+`run_eval.py --backend served`. The tuned model is served as a merged checkpoint: Halo's
+`scripts/after_training/merge_peft_adapters.py` folds the adapter into the base weights, and the merged
+directory gets the base model's own chat template back in place of the training one.
+
+480 items, thinking off, no system prompt, seeds 0 1 2, 64 requests in flight:
+
+| Model | Engine | budget_avg_acc | correct within 2,048 | mean tokens |
+|---|---|---|---|---|
+| base | transformers | 0.434 (0.003) | 0.992 (0.006) | 524 |
+| base | vLLM | 0.434 (0.005) | 0.994 (0.001) | 522 |
+| data v2, adapter | transformers | 0.726 (0.011) | 0.968 (0.015) | 175 |
+| data v2, merged | vLLM | 0.731 (0.007) | 0.976 (0.006) | 170 |
+
+Through vLLM the tuned model leads by 0.297 (+0.284 to +0.310) and is 1.9 points less accurate (-0.030 to
+-0.008). The result does not depend on the engine, and the merged checkpoint behaves like the adapter.
+
+The server's `usage.completion_tokens` counts the end token of a finished reply and the transformers backend
+does not, so the served backend takes one token off a finished reply. With that, a reply's count is the length
+of its text in tokens on both engines (checked on 200 replies each). A request's seed is derived from the
+sampling seed and the item, so the two engines do not draw the same samples, and a served run does not
+repeat itself exactly.
+
+```bash
+modal run brief/modal_app.py::merge --adapter /mnt/halo/checkpoints/brief-v2/checkpoint-177 \
+    --out /mnt/halo/merged/brief-v2
+modal run brief/modal_app.py::served --set eval_test --seeds 0,1,2
+modal run brief/modal_app.py::served --set eval_test --seeds 0,1,2 --model /mnt/halo/merged/brief-v2
 ```

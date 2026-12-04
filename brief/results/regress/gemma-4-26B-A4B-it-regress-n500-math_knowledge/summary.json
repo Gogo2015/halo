@@ -1,0 +1,31 @@
+{
+ "model": "google/gemma-4-26B-A4B-it",
+ "adapter": null,
+ "seed": 0,
+ "max_new_tokens": 768,
+ "public_items": 500,
+ "kinds": [
+  "math",
+  "knowledge"
+ ],
+ "system_prompt": null,
+ "thinking_off": {
+  "knowledge": {
+   "n": 500,
+   "pass_rate": 0.822,
+   "truncated": 0.024,
+   "mean_completion_tokens": 336.03,
+   "mean_thinking_tokens": 0.0,
+   "mean_words": 223.902
+  },
+  "math": {
+   "n": 500,
+   "pass_rate": 0.91,
+   "truncated": 0.0,
+   "mean_completion_tokens": 218.868,
+   "mean_thinking_tokens": 0.0,
+   "mean_words": 115.032
+  }
+ },
+ "thinking_on": {}
+}

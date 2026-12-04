@@ -1,6 +1,7 @@
 """Build the SFT set from sampled completions: per problem, one short correct reply.
 
     python brief/build_train.py --completions <dir> [<dir> ...] --out <file.jsonl> [--selection reliable]
+                                [--seeds 0 1]
 
 Each ``<dir>`` is one output directory of brief/run_eval.py run on fresh train-family items, with one
 ``completions_seed*.jsonl`` per sampling seed. A directory holds the samples of one system prompt, and is the
@@ -50,6 +51,12 @@ def select_reliable(records: list[dict]) -> dict[str, dict]:
 SELECTIONS = {"shortest": select_shortest, "reliable": select_reliable}
 
 
+def completion_files(directories: list[str], seeds: list[int] | None) -> list[Path]:
+    """The ``completions_seed<n>.jsonl`` files of the directories, all of them or only the seeds named."""
+    return sorted(f for d in directories for f in Path(d).glob("completions_seed*.jsonl")
+                  if seeds is None or int(f.stem.removeprefix("completions_seed")) in seeds)
+
+
 def require_train_only(records: list[dict], fixed_hashes: set[str]) -> None:
     """Raise when a record is from an eval family or repeats a prompt of a fixed set."""
     for record in records:
@@ -97,9 +104,11 @@ def main() -> None:
     ap.add_argument("--selection", default="shortest", choices=sorted(SELECTIONS),
                     help="shortest: the shortest correct reply. reliable: the same, among the sources whose "
                          "samples of the problem are all correct")
+    ap.add_argument("--seeds", type=int, nargs="+", default=None,
+                    help="sampling seeds to read from each directory. Every seed found when omitted")
     args = ap.parse_args()
 
-    files = sorted(f for d in args.completions for f in Path(d).glob("completions_seed*.jsonl"))
+    files = completion_files(args.completions, args.seeds)
     if not files:
         raise SystemExit(f"no completions_seed*.jsonl under {args.completions}")
     records = [{**json.loads(line), "source": f.parent.name} for f in files for line in f.open(encoding="utf-8")]
@@ -111,7 +120,8 @@ def main() -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("".join(json.dumps(to_row(r), ensure_ascii=False) + "\n" for r in chosen.values()),
                    encoding="utf-8", newline="\n")
-    summary = {"files": [str(f) for f in files], "selection": args.selection, **stats(records, chosen)}
+    summary = {"files": [f.as_posix() for f in files], "selection": args.selection, "seeds": args.seeds,
+               **stats(records, chosen)}
     Path(f"{out}.stats.json").write_text(json.dumps(summary, indent=1), encoding="utf-8", newline="\n")
     print(json.dumps({k: v for k, v in summary.items() if k not in ("files", "by_cell")}, indent=1))
 

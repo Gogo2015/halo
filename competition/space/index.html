@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>brief: Gemma 4 26B that answers in a third of the tokens</title>
+<style>
+  :root { --ink: #191919; --muted: #666666; --rule: #e7e7e7; --accent: #257de0; --wash: #f6f7f9; }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: var(--ink); background: #ffffff; line-height: 1.55;
+         font: 17px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 780px; margin: 0 auto; padding: 48px 20px 80px; }
+  h1 { font-size: 34px; line-height: 1.15; margin: 0 0 12px; letter-spacing: -0.01em; }
+  h2 { font-size: 23px; margin: 48px 0 10px; padding-top: 20px; border-top: 1px solid var(--rule); }
+  h3 { font-size: 18px; margin: 28px 0 6px; }
+  p, ul, ol { margin: 0 0 14px; }
+  li { margin-bottom: 6px; }
+  a { color: var(--accent); }
+  .lead { font-size: 20px; color: #333333; }
+  .meta { color: var(--muted); font-size: 15px; margin-bottom: 28px; }
+  .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 24px 0 8px; }
+  .tile { background: var(--wash); border-radius: 8px; padding: 14px 16px; }
+  .tile b { display: block; font-size: 28px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .tile span { color: var(--muted); font-size: 14px; }
+  .wide { overflow-x: auto; margin: 0 0 14px; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 7px 10px 7px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  tr.ours td { font-weight: 600; }
+  code, pre { font: 14px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; }
+  code { background: var(--wash); padding: 1px 4px; border-radius: 4px; }
+  pre { background: var(--wash); padding: 14px 16px; border-radius: 8px; overflow-x: auto; margin: 0 0 14px; }
+  pre code { background: none; padding: 0; }
+  figure { margin: 20px 0; }
+  figure img { width: 100%; height: auto; display: block; }
+  figcaption, .note { color: var(--muted); font-size: 14px; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .pair h3 { margin-top: 0; font-size: 15px; }
+  .pair pre { font-size: 12.5px; white-space: pre-wrap; max-height: 360px; overflow-y: auto; }
+  @media (max-width: 640px) { .tiles, .pair { grid-template-columns: 1fr; } h1 { font-size: 28px; } }
+</style>
+</head>
+<body>
+<main>
+
+<h1>brief: Gemma 4 26B that answers in a third of the tokens</h1>
+<p class="meta">White Circle Halo Competition, track <code>ft-gemma</code>. Team lead: @Gogo2015.
+Model: <code>google/gemma-4-26B-A4B-it</code>. Trained with Halo 1.3.0.</p>
+
+<p class="lead">Gemma 4 26B writes about 520 tokens to solve a multi-step problem it can solve in 175. I trained
+a LoRA with Halo so that it gives the same answers in fewer generated tokens, with no system prompt asking it
+to.</p>
+
+<div class="tiles">
+  <div class="tile"><b>0.434 to 0.726</b><span>headline metric, base model to tuned model</span></div>
+  <div class="tile"><b>524 to 175</b><span>mean generated tokens per answer</span></div>
+  <div class="tile"><b>99.2% to 96.8%</b><span>answers correct. This is the cost</span></div>
+</div>
+<p class="note">480 held-out problems from six problem families the adapter never trained on. Thinking off, no
+system prompt, three sampling seeds.</p>
+
+<h2>What I did and why</h2>
+<p>On a local model every generated token is latency. A reply three times longer than it needs to be is three
+times slower for no gain. With thinking off, Gemma 4 26B gets these problems right 99% of the time. It has no
+accuracy headroom there. The only room is length.</p>
+<p>A system prompt can ask for a short reply, and that is free. So the base model is scored three ways here:
+with no prompt, and under two short-reply prompts. The tuned model with no prompt beats all three on
+the headline metric. It is more accurate than the prompt that makes the base model as short as it is.</p>
+<p>The method uses no teacher model, no human labels and no outside data. The base model answers training
+problems under a short-reply prompt, I keep its shortest correct replies, and it is trained on them with the
+prompt removed.</p>
+
+<div class="pair">
+  <div>
+    <h3>Base model, 470 tokens</h3>
+<pre>To find out how many coins Noor has at the end, let's track the number of coins each person has through every transaction.
+
+**Initial State:**
+*   Priya: 30
+*   Jonas: 14
+*   Noor: 11
+
+**Step 1: Jonas gives 9 coins to Noor.**
+*   Jonas: 14 - 9 = 5
+*   Noor: 11 + 9 = 20
+*   Priya: 30
+*(Current state: Priya 30, Jonas 5, Noor 20)*
+
+**Step 2: Priya gives half of her coins to Noor.**
+*   Priya's half: 30 / 2 = 15
+*   Priya: 30 - 15 = 15
+*   Noor: 20 + 15 = 35
+*   Jonas: 5
+*(Current state: Priya 15, Jonas 5, Noor 35)*
+
+[three more steps in the same form]
+
+At the end of the transactions, Noor has 21 coins.
+
+Answer: 21</pre>
+  </div>
+  <div>
+    <h3>Tuned model, 165 tokens</h3>
+<pre>Priya: 30, Jonas: 14, Noor: 11
+Jonas: 14 - 9 = 5, Noor: 11 + 9 = 20
+Priya: 30 / 2 = 15, Noor: 20 + 15 = 35
+Priya: 15 - 6 = 9, Jonas: 5 + 6 = 11
+Noor: 35 - 14 = 21, Jonas: 11 + 14 = 25
+Jonas: 25 - 9 = 16, Priya: 9 + 9 = 18
+Noor: 21
+
+Answer: 21</pre>
+  </div>
+</div>
+<p class="note">One <code>eval_test</code> problem, sampling seed 0. Three people trade coins in five steps.
+The <code>ledger</code> family is not in the training data.</p>
+
+<h2>The eval</h2>
+<p>Token count alone rewards a fast wrong answer. Accuracy alone ignores length. The metric scores both.</p>
+<ul>
+  <li>A reply counts toward <code>acc_at[B]</code> if it is correct and took at most B generated tokens,
+  reasoning included.</li>
+  <li>The headline, <code>budget_avg_acc</code>, is the mean of <code>acc_at[B]</code> over B = 64, 128, 256,
+  512, 1,024 and 2,048. It is the area under the curve in the figure below.</li>
+  <li>Problems come from generators with one checkable answer each: 12 families at 4 levels. Scoring is exact
+  match on the last <code>Answer:</code> line. There is no judge model and no API.</li>
+  <li>Six families are for training: <code>arith_chain</code>, <code>date_offset</code>,
+  <code>code_trace</code>, <code>set_count</code>, <code>table_agg</code>, <code>base_mod</code>. Six are for
+  the eval: <code>logic_order</code>, <code>schedule</code>, <code>grid_walk</code>, <code>ledger</code>,
+  <code>seq_next</code>, <code>unit_rate</code>. They do not overlap, so the headline tests problem types the
+  adapter never saw.</li>
+  <li><code>eval_dev</code> (144 items) was for choosing settings. <code>eval_test</code> (480 items) was not
+  scored until the candidate was fixed.</li>
+  <li>Sampling: temperature 1.0, top_p 0.95, top_k 64, three seeds, cap 2,049 tokens. A reply cut at the cap is
+  wrong.</li>
+</ul>
+
+<h2>Method</h2>
+<ol>
+  <li><b>Sample.</b> The base model answers 1,080 fresh training-family problems with thinking off, under two
+  system prompts that ask for a short reply, two sampling seeds each. Every reply is marked right or wrong.</li>
+  <li><b>Select.</b> Per problem, keep the shortest correct reply among the prompts that got that problem right
+  on every sample. A terse reply that was right by luck is not kept. 979 problems pass. The mean reply is 183
+  tokens.</li>
+  <li><b>Train.</b> Halo SFT on those rows with the system prompt removed. LoRA rank 16 on the attention
+  projections, 3 epochs, 177 steps, learning rate 1e-4. It takes 187 seconds on one H100.</li>
+</ol>
+<p>One detail mattered. Gemma's chat template opens a thinking-off reply with an empty thought channel in the
+generation prompt, and leaves it out of an assistant turn in history. A row trained through that template does
+not continue the prompt the model sees at inference. I train through a template that writes the channel, and a
+CPU test checks that a training row renders as the inference prompt followed by the reply.</p>
+
+<h2>Results</h2>
+
+<h3>Held-out problems</h3>
+<div class="wide"><table>
+  <tr><th>Model</th><th>System prompt</th><th>budget_avg_acc</th><th>correct within 2,048</th><th>mean tokens</th></tr>
+  <tr><td>base</td><td>none</td><td>0.434 (0.003)</td><td>0.992 (0.006)</td><td>524</td></tr>
+  <tr><td>base</td><td>"Be brief. Show only the working you need to get the answer right."</td><td>0.615 (0.002)</td><td>0.983 (0.002)</td><td>263</td></tr>
+  <tr><td>base</td><td>terse: "Use as few tokens as you can. Write only the calculations you need, with no explanation, then the answer line."</td><td>0.696 (0.005)</td><td>0.942 (0.007)</td><td>174</td></tr>
+  <tr class="ours"><td>tuned</td><td>none</td><td>0.726 (0.011)</td><td>0.968 (0.015)</td><td>175</td></tr>
+</table></div>
+<p class="note"><code>eval_test</code>, 480 items, thinking off, seeds 0 1 2. Mean and sample standard deviation
+over the seeds.</p>
+
+<figure>
+  <img src="budget_curve.svg" alt="Share of eval_test items answered correctly within each token budget, for the tuned model and the base model under three prompts">
+  <figcaption>Share of items answered correctly within each token budget. The headline metric is the mean of
+  the six points on a curve.</figcaption>
+</figure>
+
+<div class="wide"><table>
+  <tr><th>Tuned minus</th><th>budget_avg_acc</th><th>correct within 2,048</th></tr>
+  <tr><td>base with no prompt</td><td>+0.292 (+0.279 to +0.305)</td><td>-0.024 (-0.035 to -0.013)</td></tr>
+  <tr><td>base with "be brief"</td><td>+0.112 (+0.099 to +0.124)</td><td>-0.015 (-0.028 to -0.002)</td></tr>
+  <tr><td>base with the terse prompt</td><td>+0.030 (+0.017 to +0.044)</td><td>+0.026 (+0.009 to +0.044)</td></tr>
+</table></div>
+<p class="note">Differences per item, averaged over the seeds, with a 95% interval from 10,000 bootstrap
+resamples of the 480 items.</p>
+
+<p>The tuned model is ahead of everything at 64, 128 and 256 tokens. It is ahead of the terse prompt at every
+budget. It is not free. With a large budget the "be brief" prompt and the unprompted base model are more
+accurate: the tuned model gives up 2.4 points against the base model, and that gap is outside the noise.</p>
+<p>On 432 more fresh problems from the same six families the picture is the same: 0.739 against 0.437 for the
+base model, and 2.9 points less accurate.</p>
+
+<h3>Ordinary questions</h3>
+<p>500 GSM8K test problems and 500 MMLU test questions, asked plainly, one seed, thinking off. Nothing in the
+training data looks like either.</p>
+<div class="wide"><table>
+  <tr><th>Set</th><th>Model</th><th>System prompt</th><th>passes</th><th>mean tokens</th></tr>
+  <tr><td>GSM8K</td><td>base</td><td>none</td><td>0.910</td><td>219</td></tr>
+  <tr><td>GSM8K</td><td>base</td><td>terse</td><td>0.956</td><td>51</td></tr>
+  <tr class="ours"><td>GSM8K</td><td>tuned</td><td>none</td><td>0.920</td><td>147</td></tr>
+  <tr><td>MMLU</td><td>base</td><td>none</td><td>0.822</td><td>336</td></tr>
+  <tr><td>MMLU</td><td>base</td><td>terse</td><td>0.788</td><td>48</td></tr>
+  <tr class="ours"><td>MMLU</td><td>tuned</td><td>none</td><td>0.808</td><td>246</td></tr>
+</table></div>
+<p>Against the unprompted base model the tuned model writes a third fewer tokens on GSM8K and a quarter fewer
+on MMLU. Its pass rate is inside the noise on both (+0.010, -0.008 to +0.030, and -0.014, -0.040 to +0.012).
+So the habit carries to questions unlike the training problems, at a smaller size.</p>
+<p>The terse prompt wins on these two sets. It answers GSM8K in 51 tokens and passes more often than either
+model. On short, familiar questions a system prompt is the cheaper tool. The adapter's case is the multi-step
+problems above, where that prompt costs five points of accuracy, and any setting where the caller does not
+control the system prompt.</p>
+
+<h3>Does it still do other work</h3>
+<p>A smaller regression check has 56 format instructions with a programmatic check and 20 tool-call requests
+with five tools on offer. The tuned model passes 0.98 of the format checks against 1.00, and 20 of 20 tool
+calls like the base model. On eight plain "Explain ..." prompts both models write to the 768-token cap, so the
+adapter does not make every reply terse.</p>
+
+<h3>Thinking on</h3>
+<p>Every training row has thinking off, and every number above is thinking off. On the 144 dev problems with
+thinking on, one seed, the base model scores 0.059: it reasons into the 2,049-token cap on 69% of them and
+never answers. The tuned model scores 0.282. It thinks for about half as long (954 tokens against 1,715) and
+answers 86% inside the cap. It was not trained on any reasoning, so this is a side effect. Thinking off is
+still the right setting for these problems: the tuned model scores 0.718 there on the same items.</p>
+
+<h3>Through vLLM</h3>
+<p>The numbers above come from transformers with the adapter loaded through PEFT. A served model goes
+through another engine, so I ran the same 480 problems through Halo's vLLM image, vLLM 0.32.0, on one H100. The
+tuned model is served as a merged checkpoint made with Halo's <code>merge_peft_adapters.py</code>.</p>
+<div class="wide"><table>
+  <tr><th>Model</th><th>Engine</th><th>budget_avg_acc</th><th>correct within 2,048</th><th>mean tokens</th></tr>
+  <tr><td>base</td><td>transformers</td><td>0.434 (0.003)</td><td>0.992 (0.006)</td><td>524</td></tr>
+  <tr><td>base</td><td>vLLM</td><td>0.434 (0.005)</td><td>0.994 (0.001)</td><td>522</td></tr>
+  <tr class="ours"><td>tuned, adapter</td><td>transformers</td><td>0.726 (0.011)</td><td>0.968 (0.015)</td><td>175</td></tr>
+  <tr class="ours"><td>tuned, merged</td><td>vLLM</td><td>0.731 (0.007)</td><td>0.976 (0.006)</td><td>170</td></tr>
+</table></div>
+<p>The result does not depend on the engine. Through vLLM the tuned model leads by 0.297 (+0.284 to +0.310)
+and is 1.9 points less accurate (-0.030 to -0.008).</p>
+
+<h2>What did not help</h2>
+<p>I built the training set three ways and scored each on 432 fresh problems, two seeds.</p>
+<div class="wide"><table>
+  <tr><th>Training set</th><th>rows</th><th>budget_avg_acc</th><th>correct within 2,048</th><th>mean tokens</th></tr>
+  <tr><td>v1: 720 short problems, shortest correct reply</td><td>714</td><td>0.741</td><td>0.953</td><td>147</td></tr>
+  <tr><td>v1 rule on a pool with 360 longer problems</td><td>1,060</td><td>0.732</td><td>0.951</td><td>154</td></tr>
+  <tr class="ours"><td>v2: the larger pool, reply from a prompt that was right every time</td><td>979</td><td>0.739</td><td>0.969</td><td>162</td></tr>
+  <tr><td>v3: v2 with four samples per problem and cut replies sampled again</td><td>1,024</td><td>0.723</td><td>0.961</td><td>168</td></tr>
+</table></div>
+<ul>
+  <li><b>Longer training problems did nothing.</b> Adding them changed the headline by -0.009 (-0.025 to
+  +0.007).</li>
+  <li><b>The reliability rule bought accuracy, not score.</b> It added 1.7 points of accuracy (0.000 to +0.036)
+  and 8 tokens a reply. The headline did not move. I kept v2 because the task is the same answers in fewer
+  tokens, and at an equal headline it is the most accurate.</li>
+  <li><b>A stricter reliability test made it worse.</b> v3 scored 0.015 below v2 (-0.030 to 0.000). Its replies
+  were longer and no more accurate.</li>
+  <li><b>Thinking was the wrong lever.</b> With thinking on the base model scores 0.055 on the dev set, and
+  0.163 with Halo's <code>Reasoning effort: low</code> line. It reasons into the token cap and never answers.</li>
+  <li><b>An answer-only prompt is ignored.</b> Told to reply with the answer line and nothing else, the base
+  model writes the full working anyway: 500 tokens against 522.</li>
+</ul>
+<p>So the part of the method that works is the simple part: the model's own short correct replies, trained on
+with the prompt removed. Nothing I added on top raised the headline.</p>
+
+<h2>Limits</h2>
+<ul>
+  <li>The adapter gives up 2.4 points of accuracy on the held-out problems. By level its accuracy is 0.983,
+  0.981, 0.972 and 0.936, so the loss is mostly on the hardest problems. Its misses are in
+  <code>ledger</code> (0.933), <code>logic_order</code> (0.954), <code>grid_walk</code> (0.958) and
+  <code>schedule</code> (0.963).</li>
+  <li>The eval problems are synthetic and in English. GSM8K and MMLU are the only public sets I ran, at one
+  seed.</li>
+  <li>With a budget of 1,024 tokens or more, the base model with the "be brief" prompt is the better choice.</li>
+  <li>Everything is measured with thinking off, on one model, with one training seed.</li>
+</ul>
+
+<h2>Reproduce</h2>
+<p>Everything runs in Halo's public image <code>public.ecr.aws/whitecircle/halo:hopper-1.3.0</code> on one H100.
+The code is in <code>brief/</code> of the repository.</p>
+<pre><code># score a model: base, then tuned. eval_test, seeds 0 1 2
+python brief/run_eval.py --model google/gemma-4-26B-A4B-it --thinking off --batch-size 72
+python brief/run_eval.py --model google/gemma-4-26B-A4B-it --thinking off --batch-size 72 --adapter ADAPTER_REPO
+
+# rebuild the training set from the sampled replies, then train
+python brief/build_train.py --completions &lt;the four sampling folders&gt; --selection reliable --seeds 0 1 --out train.jsonl
+halo launch sft brief/configs/v2-gemma4-26b-a4b-lora.yaml -n 1 --report_to=none
+
+# paired differences between two runs, and the CPU tests
+python brief/compare.py &lt;run A&gt; &lt;run B&gt;
+python -m pytest brief/tests -q</code></pre>
+<p><code>brief/README.md</code> has the command for every table on this page, and
+<code>brief/modal_app.py</code> runs each of them on Modal.</p>
+
+<h2>Third-party materials</h2>
+<ul>
+  <li>Model: <code>google/gemma-4-26B-A4B-it</code>, revision <code>4d7ae498</code>, Apache 2.0. It is the base
+  model and it generated every training reply.</li>
+  <li>Halo 1.3.0, image <code>public.ecr.aws/whitecircle/halo:hopper-1.3.0</code>, for training and scoring.
+  Halo's vLLM image <code>halo:vllm-0.32.0-1.3.0</code> for the served check.</li>
+  <li>GSM8K, <code>openai/gsm8k</code>, config <code>main</code>, test split, revision <code>740312ad</code>,
+  MIT. Used only to check for regressions.</li>
+  <li>MMLU, <code>cais/mmlu</code>, config <code>all</code>, test split, revision <code>c30699e8</code>, MIT.
+  Used only to check for regressions.</li>
+  <li>No other model, dataset or code. The training and eval problems come from generators I wrote.</li>
+</ul>
+
+<h2>Platforms used</h2>
+<ul>
+  <li><b>Modal.</b> Every GPU job ran on Modal, one H100 per job: sampling the base model, the Halo SFT runs,
+  every eval and regression check, and the vLLM server in a sandbox. Each job runs Halo's public image, and
+  results are kept on a Modal volume. <code>brief/modal_app.py</code> has one entry point per step. Spend
+  through Dec 4 was $85.78, all of it competition credits. A training run is 3 minutes. Most of the time went to
+  scoring.</li>
+  <li><b>Hugging Face.</b> The Hub serves the base model, GSM8K and MMLU. It hosts the adapter, the dataset and
+  this page.</li>
+  <li><b>Claude Code</b> with Claude Fable 5.2 was the coding agent. The session logs are attached to the
+  submission as trajectories.</li>
+</ul>
+
+</main>
+</body>
+</html>

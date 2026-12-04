@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 430" role="img" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13">
+<title>eval_test, 480 items, 3 seeds, thinking off</title>
+<rect width="760" height="430" fill="#ffffff"/>
+<text x="56" y="26" fill="#191919" font-size="16" font-weight="600">eval_test, 480 items, 3 seeds, thinking off</text>
+<text x="56" y="46" fill="#666666">Share of items answered correctly within the token budget</text>
+<line x1="56" x2="510" y1="378.0" y2="378.0" stroke="#c2c2c2"/>
+<text x="48" y="382.0" fill="#666666" text-anchor="end">0.00</text>
+<line x1="56" x2="510" y1="299.5" y2="299.5" stroke="#e7e7e7"/>
+<text x="48" y="303.5" fill="#666666" text-anchor="end">0.25</text>
+<line x1="56" x2="510" y1="221.0" y2="221.0" stroke="#e7e7e7"/>
+<text x="48" y="225.0" fill="#666666" text-anchor="end">0.50</text>
+<line x1="56" x2="510" y1="142.5" y2="142.5" stroke="#e7e7e7"/>
+<text x="48" y="146.5" fill="#666666" text-anchor="end">0.75</text>
+<line x1="56" x2="510" y1="64.0" y2="64.0" stroke="#e7e7e7"/>
+<text x="48" y="68.0" fill="#666666" text-anchor="end">1.00</text>
+<text x="56.0" y="398" fill="#666666" text-anchor="middle">64</text>
+<text x="146.8" y="398" fill="#666666" text-anchor="middle">128</text>
+<text x="237.6" y="398" fill="#666666" text-anchor="middle">256</text>
+<text x="328.4" y="398" fill="#666666" text-anchor="middle">512</text>
+<text x="419.2" y="398" fill="#666666" text-anchor="middle">1,024</text>
+<text x="510.0" y="398" fill="#666666" text-anchor="middle">2,048</text>
+<text x="283.0" y="422" fill="#666666" text-anchor="middle">token budget B (completion tokens, reasoning included)</text>
+<polyline points="56.0,318.0 146.8,224.1 237.6,116.3 328.4,90.6 419.2,76.6 510.0,74.0" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="56.0" cy="318.0" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>tuned, no prompt, B = 64: 0.191</title></circle>
+<circle cx="146.8" cy="224.1" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>tuned, no prompt, B = 128: 0.490</title></circle>
+<circle cx="237.6" cy="116.3" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>tuned, no prompt, B = 256: 0.833</title></circle>
+<circle cx="328.4" cy="90.6" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>tuned, no prompt, B = 512: 0.915</title></circle>
+<circle cx="419.2" cy="76.6" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>tuned, no prompt, B = 1,024: 0.960</title></circle>
+<circle cx="510.0" cy="74.0" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>tuned, no prompt, B = 2,048: 0.968</title></circle>
+<circle cx="526.0" cy="94.6" r="4" fill="#257de0"/>
+<text x="536.0" y="98.6" fill="#191919">tuned, no prompt</text>
+<polyline points="56.0,328.9 146.8,231.7 237.6,129.0 328.4,99.3 419.2,84.9 510.0,82.3" fill="none" stroke="#f47230" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="56.0" cy="328.9" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>base, terse prompt, B = 64: 0.156</title></circle>
+<circle cx="146.8" cy="231.7" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>base, terse prompt, B = 128: 0.466</title></circle>
+<circle cx="237.6" cy="129.0" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>base, terse prompt, B = 256: 0.793</title></circle>
+<circle cx="328.4" cy="99.3" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>base, terse prompt, B = 512: 0.888</title></circle>
+<circle cx="419.2" cy="84.9" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>base, terse prompt, B = 1,024: 0.933</title></circle>
+<circle cx="510.0" cy="82.3" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>base, terse prompt, B = 2,048: 0.942</title></circle>
+<circle cx="526.0" cy="110.6" r="4" fill="#f47230"/>
+<text x="536.0" y="114.6" fill="#191919">base, terse prompt</text>
+<polyline points="56.0,367.3 146.8,327.2 237.6,182.8 328.4,92.1 419.2,71.2 510.0,69.2" fill="none" stroke="#00b894" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="56.0" cy="367.3" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>base, "be brief" prompt, B = 64: 0.034</title></circle>
+<circle cx="146.8" cy="327.2" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>base, "be brief" prompt, B = 128: 0.162</title></circle>
+<circle cx="237.6" cy="182.8" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>base, "be brief" prompt, B = 256: 0.622</title></circle>
+<circle cx="328.4" cy="92.1" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>base, "be brief" prompt, B = 512: 0.910</title></circle>
+<circle cx="419.2" cy="71.2" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>base, "be brief" prompt, B = 1,024: 0.977</title></circle>
+<circle cx="510.0" cy="69.2" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>base, "be brief" prompt, B = 2,048: 0.983</title></circle>
+<circle cx="526.0" cy="78.6" r="4" fill="#00b894"/>
+<text x="536.0" y="82.6" fill="#191919">base, "be brief" prompt</text>
+<polyline points="56.0,378.0 146.8,378.0 237.6,362.3 328.4,184.8 419.2,80.8 510.0,66.6" fill="none" stroke="#f2a600" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="56.0" cy="378.0" r="4" fill="#f2a600" stroke="#ffffff" stroke-width="2"><title>base, no prompt, B = 64: 0.000</title></circle>
+<circle cx="146.8" cy="378.0" r="4" fill="#f2a600" stroke="#ffffff" stroke-width="2"><title>base, no prompt, B = 128: 0.000</title></circle>
+<circle cx="237.6" cy="362.3" r="4" fill="#f2a600" stroke="#ffffff" stroke-width="2"><title>base, no prompt, B = 256: 0.050</title></circle>
+<circle cx="328.4" cy="184.8" r="4" fill="#f2a600" stroke="#ffffff" stroke-width="2"><title>base, no prompt, B = 512: 0.615</title></circle>
+<circle cx="419.2" cy="80.8" r="4" fill="#f2a600" stroke="#ffffff" stroke-width="2"><title>base, no prompt, B = 1,024: 0.947</title></circle>
+<circle cx="510.0" cy="66.6" r="4" fill="#f2a600" stroke="#ffffff" stroke-width="2"><title>base, no prompt, B = 2,048: 0.992</title></circle>
+<circle cx="526.0" cy="62.6" r="4" fill="#f2a600"/>
+<text x="536.0" y="66.6" fill="#191919">base, no prompt</text>
+</svg>

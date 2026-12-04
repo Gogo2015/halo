@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import json
 import random
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
@@ -12,8 +15,14 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from brief.build_sets import build  # noqa: E402
-from brief.build_train import require_train_only, select_reliable, select_shortest, to_row  # noqa: E402
-from brief.compare import item_scores, paired_difference  # noqa: E402
+from brief.build_train import (  # noqa: E402
+    completion_files,
+    require_train_only,
+    select_reliable,
+    select_shortest,
+    to_row,
+)
+from brief.compare import item_scores, paired_difference, reply_scores  # noqa: E402
 from brief.regress import (  # noqa: E402
     INSTRUCTIONS,
     TOOLS,
@@ -23,7 +32,7 @@ from brief.regress import (  # noqa: E402
     passes,
     tool_items,
 )
-from brief.run_eval import load_items  # noqa: E402
+from brief.run_eval import SAMPLING, ServedBackend, load_items  # noqa: E402
 from brief.scoring import BUDGETS, extract_answer, is_correct, split_completion, summarize  # noqa: E402
 from brief.tasks import EVAL_FAMILIES, FAMILIES, LEVELS, TRAIN_FAMILIES, _clue_holds, logic_order, make_items  # noqa: E402
 
@@ -182,6 +191,14 @@ def test_reliable_selection_skips_a_source_that_missed_the_problem_once():
     assert select_shortest(records)["b"]["completion_tokens"] == 30  # the rule it replaces keeps the lucky one
 
 
+def test_build_reads_only_the_sampling_seeds_it_is_given(tmp_path):
+    for seed in (0, 1, 2, 10):
+        (tmp_path / f"completions_seed{seed}.jsonl").write_text("")
+    chosen = [f.name for f in completion_files([str(tmp_path)], [0, 1])]
+    assert chosen == ["completions_seed0.jsonl", "completions_seed1.jsonl"]
+    assert len(completion_files([str(tmp_path)], None)) == 4
+
+
 def test_training_records_from_the_eval_are_refused():
     eval_family = next(iter(EVAL_FAMILIES))
     fixed_item = build()["infamily_test"][0]
@@ -193,6 +210,24 @@ def test_training_records_from_the_eval_are_refused():
             continue
         raise AssertionError(f"{bad['id']} was accepted")
     require_train_only([_sample("z", 10, True)], {fixed_item["hash"]})
+
+
+def test_committed_training_sets_repeat_no_held_out_prompt():
+    """train/ holds the sets the configs train on. None repeats a prompt of a fixed set or of the 432 fresh
+    eval items the README scores."""
+    fixed = [item for items in build().values() for item in items]
+    fresh = make_items(EVAL_FAMILIES, 777, 18, exclude={item["hash"] for item in fixed})
+    held_out = {item["prompt"] for item in fixed + fresh}
+    files = sorted((Path(__file__).resolve().parents[1] / "train").glob("*_sft.jsonl"))
+    assert files
+    for path in files:
+        rows = [json.loads(line) for line in path.open(encoding="utf-8")]
+        prompts = [row["messages"][0]["content"] for row in rows]
+        assert all([m["role"] for m in row["messages"]] == ["user", "assistant"] for row in rows), path.name
+        assert len(set(prompts)) == len(prompts), path.name
+        assert not held_out.intersection(prompts), path.name
+        stats = json.loads(Path(f"{path}.stats.json").read_text(encoding="utf-8"))
+        assert len(rows) == stats["problems_chosen"], path.name
 
 
 def test_training_template_renders_a_row_as_the_thinking_off_prompt_plus_the_reply():
@@ -273,3 +308,44 @@ def test_paired_difference_scores_items_over_seeds_and_brackets_a_clear_gap():
     assert same["difference"] == 0 and same["low"] == same["high"] == 0
     with pytest.raises(ValueError):
         paired_difference(short, scores, "accuracy")
+
+
+def test_regression_replies_are_compared_on_checked_items_only():
+    replies = [{"id": "math-1", "passed": True, "completion_tokens": 120},
+               {"id": "instruct-open-0", "passed": None, "completion_tokens": 700}]
+    assert reply_scores(replies) == {"math-1": {"passed": 1.0, "completion_tokens": 120.0}}
+
+
+def test_served_backend_sends_the_eval_sampling_and_leaves_the_end_token_out_of_the_count():
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            seen.append(body)
+            cut = body["messages"][-1]["content"] == "long"
+            reply = {"choices": [{"message": {"content": "Answer: 5"}, "finish_reason": "length" if cut else "stop"}],
+                     "usage": {"completion_tokens": 7}}
+            payload = json.dumps(reply).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        backend = ServedBackend(argparse.Namespace(base_url=f"http://127.0.0.1:{server.server_port}/v1", batch_size=2,
+                                                   served_model="m", system_prompt=None))
+        out = backend.generate([{"prompt": "short"}, {"prompt": "long"}], seed=3, max_new_tokens=50)
+    finally:
+        server.shutdown()
+    assert [(o["text"], o["completion_tokens"], o["truncated"]) for o in out] == [("Answer: 5", 6, False),
+                                                                                 ("Answer: 5", 7, True)]
+    assert len({body["seed"] for body in seen}) == 2
+    for body in seen:
+        assert body["chat_template_kwargs"] == {"enable_thinking": False} and body["max_tokens"] == 50
+        assert all(body[key] == SAMPLING[key] for key in ("temperature", "top_p", "top_k"))
