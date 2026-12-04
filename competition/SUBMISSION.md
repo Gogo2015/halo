@@ -4,7 +4,7 @@
 
 - Track: ft-gemma
 - Model: google/gemma-4-26B-A4B-it
-- Best-use tracks: none
+- Best-use tracks: modal
 - Team lead: @Gogo2015
 - Branch of the public fork that holds the final code: work
 
@@ -42,16 +42,17 @@ The other measured points are in `result.points` of the manifest.
 ## How to reproduce
 
 ```bash
-bash -c "if [ -f brief/run_eval.py ]; then python brief/run_eval.py --model google/gemma-4-26B-A4B-it --adapter Gogo2015/gemma-4-26B-A4B-it-brief-lora --thinking off --limit 48 --seeds 0 --batch-size 48; else echo brief/ is not in this commit, so the base commit has nothing to score; fi"
+bash -c "if [ -f brief/run_eval.py ]; then python brief/run_eval.py --model google/gemma-4-26B-A4B-it --adapter Gogo2015/gemma-4-26B-A4B-it-brief-lora --thinking off --limit 48 --seeds 0 --batch-size 48; else python -c \"import io, tarfile, urllib.request as u; t = tarfile.open(fileobj=io.BytesIO(u.urlopen('https://github.com/Gogo2015/halo/archive/e56dddcb4db60b8f14aad56127901edcf3407d5e.tar.gz').read())); t.extractall('/tmp/brief_harness', [m for m in t if '/brief/' in m.name], filter='data')\" && PYTHONPATH=. python /tmp/brief_harness/halo-e56dddcb4db60b8f14aad56127901edcf3407d5e/brief/run_eval.py --model google/gemma-4-26B-A4B-it --thinking off --limit 48 --seeds 0 --batch-size 48; fi"
 ```
 
 One H100, 5.6 minutes with the model download. It scores the adapter on 48 of the 480 problems and
-prints the summary. `brief/` is new in this submission, so on the base commit the command prints one line and
-exits. The full eval is `finetune.eval_command`, and the training run is `finetune.command`.
+prints the summary. `brief/` is new in this submission, so on the base commit the command downloads `brief/`
+from the public fork at commit e56dddcb into `/tmp` and scores the base model, with no adapter, on the same 48
+problems. The full eval is `finetune.eval_command`, and the training run is `finetune.command`.
 
 ## What it builds on
 
-<!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
+Nothing. `builds_on` is empty.
 
 ## Limits
 
