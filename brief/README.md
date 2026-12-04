@@ -8,8 +8,9 @@ spend fewer completion tokens, reasoning included.
 
 Status: data v1 is trained and scored on `eval_dev` (2026-12-03). With no system prompt it scores 0.699, level
 with the base model under a terse system prompt (0.694), and it is less accurate than both the base model
-with no prompt and the base model under that prompt. It is not a result yet. Data v2 is trained and scored on one seed only; the
-other two seeds are not run.
+with no prompt and the base model under that prompt. Data v2 scores 0.718 with no prompt, 0.023 above the terse-prompt base
+model, and that gap is not yet clear of the noise on 144 items. Its accuracy, 0.947, is still below the
+unprompted base model's 0.998.
 
 ## Smoke test, 2026-12-03
 
@@ -181,7 +182,7 @@ modal run brief/modal_app.py::baseline --set eval_dev --thinking off --batch-siz
 modal run brief/modal_app.py::baseline --set eval_dev --thinking off --batch-size 72 --system-prompt '<terse>'
 ```
 
-## Data v2, 2026-12-03, one seed scored
+## Data v2, 2026-12-03
 
 Two changes against v1, made together: the pool gains 360 longer problems (`arith_chain`, `date_offset` and
 `code_trace` at levels 5 to 8, 30 per cell, cap 1,024 tokens), and the selection is `reliable`. The other three
@@ -199,14 +200,31 @@ longer one usually misses it too, and the rule mostly drops rows. Of 1,080 probl
 and 979 are chosen: 890 from the terse prompt and 89 from "be brief". The chosen replies average 183 tokens.
 The LoRA trained for 3 epochs, 177 steps, with `max_length` 1,280 (`configs/v2-gemma4-26b-a4b-lora.yaml`).
 
-Scoring stopped after seed 0, so there is no three-seed number and nothing to compare with the bar yet. On
-seed 0 alone, `eval_dev`, thinking off, no system prompt:
+`eval_dev`, 144 items, thinking off, seeds 0 1 2, mean and sample standard deviation over the seeds:
 
-| Model | budget_avg_acc | correct within 2,048 | mean tokens |
-|---|---|---|---|
-| data v1, checkpoint-126, seed 0 | 0.690 | 0.889 | 149 |
-| data v2, checkpoint-177, seed 0 | 0.704 | 0.938 | 172 |
-| base, terse prompt, seed 0 | 0.685 | 0.931 | 186 |
+| Model | System prompt | budget_avg_acc | correct within 2,048 | mean tokens |
+|---|---|---|---|---|
+| base | terse | 0.694 (0.012) | 0.933 (0.004) | 177 |
+| data v1, checkpoint-126 | none | 0.699 (0.008) | 0.905 (0.015) | 154 |
+| data v2, checkpoint-177 | none | 0.718 (0.012) | 0.947 (0.011) | 165 |
+
+Differences per item, averaged over the seeds, with a 95% interval from 10,000 bootstrap resamples of the
+144 items:
+
+| Difference | budget_avg_acc | correct within 2,048 |
+|---|---|---|
+| v2 minus base with the terse prompt | +0.023 (-0.001 to +0.051) | +0.014 (-0.016 to +0.046) |
+| v2 minus v1 | +0.019 (-0.008 to +0.046) | +0.042 (+0.009 to +0.076) |
+
+v2 is more accurate than v1, and that difference is clear of the noise. Its lead over the terse prompt is not:
+the interval reaches zero. Against the unprompted base model it still gives up five points of accuracy. The
+two changes were made together, so this run does not say which of them moved the numbers. v2 misses mostly at
+level 4 (0.852 correct): `schedule` items where nine durations are added in one line, `grid_walk` items where
+every step is written and one heading is wrong, and `ledger` (0.875).
+
+The first scoring job stopped after seed 0, so seeds 1 and 2 come from a second job with `--seeds 1,2`, and
+`results/eval_dev/brief-v2-.../summary.json` is built from the three completion files with the eval's own
+`summarize` and `across_seeds`.
 
 ```bash
 modal run brief/modal_app.py::baseline --set infamily_test --fresh-seed 4004 --per-cell 30 --seeds 0,1 \
