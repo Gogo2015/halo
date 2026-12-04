@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import random
+import re
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -14,6 +16,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from brief import tasks  # noqa: E402
 from brief.build_sets import build  # noqa: E402
 from brief.build_train import (  # noqa: E402
     completion_files,
@@ -34,7 +37,15 @@ from brief.regress import (  # noqa: E402
 )
 from brief.run_eval import SAMPLING, ServedBackend, load_items  # noqa: E402
 from brief.scoring import BUDGETS, extract_answer, is_correct, split_completion, summarize  # noqa: E402
-from brief.tasks import EVAL_FAMILIES, FAMILIES, LEVELS, TRAIN_FAMILIES, _clue_holds, logic_order, make_items  # noqa: E402
+from brief.tasks import (  # noqa: E402
+    EVAL_FAMILIES,
+    FAMILIES,
+    LEVELS,
+    TRAIN_FAMILIES,
+    _clue_holds,
+    logic_order,
+    make_items,
+)
 
 
 def test_families_are_disjoint():
@@ -66,9 +77,6 @@ def test_generation_is_deterministic_and_sets_do_not_overlap():
 
 
 def test_logic_order_has_exactly_one_solution():
-    import itertools
-    import re
-
     for seed in range(40):
         rng = random.Random(seed)
         question, answer, _ = logic_order(rng, 1 + seed % 4)
@@ -76,8 +84,6 @@ def test_logic_order_has_exactly_one_solution():
         assert answer in people
         # replay the generator to get its clues, then count the orders that satisfy them
         rng = random.Random(seed)
-        import brief.tasks as tasks
-
         captured = []
         original = tasks._clue_text
         tasks._clue_text = lambda clue: (captured.append(clue), original(clue))[1]
@@ -85,8 +91,11 @@ def test_logic_order_has_exactly_one_solution():
             logic_order(rng, 1 + seed % 4)
         finally:
             tasks._clue_text = original
-        solutions = [perm for perm in itertools.permutations(people)
-                     if all(_clue_holds(c, {p: i for i, p in enumerate(perm)}) for c in captured)]
+        solutions = [
+            perm
+            for perm in itertools.permutations(people)
+            if all(_clue_holds(c, {p: i for i, p in enumerate(perm)}) for c in captured)
+        ]
         assert len(solutions) == 1, (seed, len(solutions))
 
 
@@ -110,14 +119,44 @@ def test_scoring_variants():
 
 def test_budget_metric():
     rows = [
-        {"correct": True, "completion_tokens": 50, "thinking_tokens": 10, "truncated": False, "family": "a", "level": 1},
-        {"correct": True, "completion_tokens": 600, "thinking_tokens": 500, "truncated": False, "family": "a", "level": 2},
-        {"correct": False, "completion_tokens": 30, "thinking_tokens": 0, "truncated": False, "family": "b", "level": 1},
-        {"correct": True, "completion_tokens": 5000, "thinking_tokens": 4000, "truncated": True, "family": "b", "level": 2},
+        {
+            "correct": True,
+            "completion_tokens": 50,
+            "thinking_tokens": 10,
+            "truncated": False,
+            "family": "a",
+            "level": 1,
+        },
+        {
+            "correct": True,
+            "completion_tokens": 600,
+            "thinking_tokens": 500,
+            "truncated": False,
+            "family": "a",
+            "level": 2,
+        },
+        {
+            "correct": False,
+            "completion_tokens": 30,
+            "thinking_tokens": 0,
+            "truncated": False,
+            "family": "b",
+            "level": 1,
+        },
+        {
+            "correct": True,
+            "completion_tokens": 5000,
+            "thinking_tokens": 4000,
+            "truncated": True,
+            "family": "b",
+            "level": 2,
+        },
     ]
     s = summarize(rows)
     assert s["accuracy"] == 0.75
-    assert s["acc_at"][64] == 0.25 and s["acc_at"][512] == 0.25 and s["acc_at"][1024] == 0.5 and s["acc_at"][2048] == 0.5
+    assert (
+        s["acc_at"][64] == 0.25 and s["acc_at"][512] == 0.25 and s["acc_at"][1024] == 0.5 and s["acc_at"][2048] == 0.5
+    )
     assert abs(s["budget_avg_acc"] - sum(s["acc_at"].values()) / len(BUDGETS)) < 1e-12
     assert s["by_family"]["a"]["accuracy"] == 1.0
 
@@ -160,34 +199,57 @@ def test_ids_keep_only_the_named_items_and_refuse_an_unknown_one():
 
 
 def _sample(item_id, tokens, correct, family="arith_chain", prompt="p", source="terse"):
-    return {"id": item_id, "family": family, "level": 1, "prompt": prompt, "text": f" reply {tokens}\n",
-            "completion_tokens": tokens, "correct": correct, "source": source}
+    return {
+        "id": item_id,
+        "family": family,
+        "level": 1,
+        "prompt": prompt,
+        "text": f" reply {tokens}\n",
+        "completion_tokens": tokens,
+        "correct": correct,
+        "source": source,
+    }
 
 
 def test_selection_keeps_the_shortest_correct_reply_and_drops_unsolved_problems():
-    records = [_sample("a", 300, True), _sample("a", 90, False), _sample("a", 120, True), _sample("a", 200, True),
-               _sample("b", 40, False), _sample("b", 50, False)]
+    records = [
+        _sample("a", 300, True),
+        _sample("a", 90, False),
+        _sample("a", 120, True),
+        _sample("a", 200, True),
+        _sample("b", 40, False),
+        _sample("b", 50, False),
+    ]
     chosen = select_shortest(records)
     assert set(chosen) == {"a"}  # "b" has no correct sample, and a shorter wrong reply never wins
     assert chosen["a"]["completion_tokens"] == 120
-    assert to_row(chosen["a"]) == {"messages": [{"role": "user", "content": "p"},
-                                                {"role": "assistant", "content": "reply 120"}]}
+    assert to_row(chosen["a"]) == {
+        "messages": [{"role": "user", "content": "p"}, {"role": "assistant", "content": "reply 120"}]
+    }
 
 
 def test_reliable_selection_skips_a_source_that_missed_the_problem_once():
     records = [
         # terse was right both times: its shorter reply wins over the longer source
-        _sample("a", 40, True), _sample("a", 50, True), _sample("a", 200, True, source="long"),
+        _sample("a", 40, True),
+        _sample("a", 50, True),
+        _sample("a", 200, True, source="long"),
         # terse was right once and wrong once: the reply comes from the source that was right every time
-        _sample("b", 30, True), _sample("b", 35, False),
-        _sample("b", 180, True, source="long"), _sample("b", 150, True, source="long"),
+        _sample("b", 30, True),
+        _sample("b", 35, False),
+        _sample("b", 180, True, source="long"),
+        _sample("b", 150, True, source="long"),
         # no source was right every time: the problem is left out
-        _sample("c", 30, True), _sample("c", 30, False),
-        _sample("c", 90, False, source="long"), _sample("c", 95, True, source="long"),
+        _sample("c", 30, True),
+        _sample("c", 30, False),
+        _sample("c", 90, False, source="long"),
+        _sample("c", 95, True, source="long"),
     ]
     chosen = select_reliable(records)
-    assert {k: (v["source"], v["completion_tokens"]) for k, v in chosen.items()} == {"a": ("terse", 40),
-                                                                                    "b": ("long", 150)}
+    assert {k: (v["source"], v["completion_tokens"]) for k, v in chosen.items()} == {
+        "a": ("terse", 40),
+        "b": ("long", 150),
+    }
     assert select_shortest(records)["b"]["completion_tokens"] == 30  # the rule it replaces keeps the lucky one
 
 
@@ -202,8 +264,10 @@ def test_build_reads_only_the_sampling_seeds_it_is_given(tmp_path):
 def test_training_records_from_the_eval_are_refused():
     eval_family = next(iter(EVAL_FAMILIES))
     fixed_item = build()["infamily_test"][0]
-    for bad in (_sample("x", 10, True, family=eval_family),
-                _sample("y", 10, True, family=fixed_item["family"], prompt=fixed_item["prompt"])):
+    for bad in (
+        _sample("x", 10, True, family=eval_family),
+        _sample("y", 10, True, family=fixed_item["family"], prompt=fixed_item["prompt"]),
+    ):
         try:
             require_train_only([bad], {fixed_item["hash"]})
         except ValueError:
@@ -293,8 +357,11 @@ def test_regression_tool_call_needs_the_right_tool_and_arguments():
 
 def test_paired_difference_scores_items_over_seeds_and_brackets_a_clear_gap():
     def run(tokens_by_item, correct=True):
-        return [{"id": item, "correct": correct, "completion_tokens": tokens}
-                for item, both in tokens_by_item.items() for tokens in both]
+        return [
+            {"id": item, "correct": correct, "completion_tokens": tokens}
+            for item, both in tokens_by_item.items()
+            for tokens in both
+        ]
 
     # an item right in 60 tokens meets all six budgets, one right in 600 meets two; a seed pair averages
     scores = item_scores(run({"a": [60, 600], "b": [600, 600]}))
@@ -311,8 +378,10 @@ def test_paired_difference_scores_items_over_seeds_and_brackets_a_clear_gap():
 
 
 def test_regression_replies_are_compared_on_checked_items_only():
-    replies = [{"id": "math-1", "passed": True, "completion_tokens": 120},
-               {"id": "instruct-open-0", "passed": None, "completion_tokens": 700}]
+    replies = [
+        {"id": "math-1", "passed": True, "completion_tokens": 120},
+        {"id": "instruct-open-0", "passed": None, "completion_tokens": 700},
+    ]
     assert reply_scores(replies) == {"math-1": {"passed": 1.0, "completion_tokens": 120.0}}
 
 
@@ -324,8 +393,10 @@ def test_served_backend_sends_the_eval_sampling_and_leaves_the_end_token_out_of_
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             seen.append(body)
             cut = body["messages"][-1]["content"] == "long"
-            reply = {"choices": [{"message": {"content": "Answer: 5"}, "finish_reason": "length" if cut else "stop"}],
-                     "usage": {"completion_tokens": 7}}
+            reply = {
+                "choices": [{"message": {"content": "Answer: 5"}, "finish_reason": "length" if cut else "stop"}],
+                "usage": {"completion_tokens": 7},
+            }
             payload = json.dumps(reply).encode()
             self.send_response(200)
             self.send_header("Content-Length", str(len(payload)))
@@ -338,13 +409,21 @@ def test_served_backend_sends_the_eval_sampling_and_leaves_the_end_token_out_of_
     server = HTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        backend = ServedBackend(argparse.Namespace(base_url=f"http://127.0.0.1:{server.server_port}/v1", batch_size=2,
-                                                   served_model="m", system_prompt=None))
+        backend = ServedBackend(
+            argparse.Namespace(
+                base_url=f"http://127.0.0.1:{server.server_port}/v1",
+                batch_size=2,
+                served_model="m",
+                system_prompt=None,
+            )
+        )
         out = backend.generate([{"prompt": "short"}, {"prompt": "long"}], seed=3, max_new_tokens=50)
     finally:
         server.shutdown()
-    assert [(o["text"], o["completion_tokens"], o["truncated"]) for o in out] == [("Answer: 5", 6, False),
-                                                                                 ("Answer: 5", 7, True)]
+    assert [(o["text"], o["completion_tokens"], o["truncated"]) for o in out] == [
+        ("Answer: 5", 6, False),
+        ("Answer: 5", 7, True),
+    ]
     assert len({body["seed"] for body in seen}) == 2
     for body in seen:
         assert body["chat_template_kwargs"] == {"enable_thinking": False} and body["max_tokens"] == 50

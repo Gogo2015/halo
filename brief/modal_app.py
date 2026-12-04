@@ -19,7 +19,11 @@ at it.
 
 from __future__ import annotations
 
+import json
 import os
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import modal
@@ -34,24 +38,28 @@ image = (
     modal.Image.from_registry("public.ecr.aws/whitecircle/halo:hopper-1.3.0")
     .entrypoint([])
     .run_commands("pip install --upgrade 'typing_extensions>=4.14' 'aiohttp>=3.12' 'whitehalo==1.3.0'")
-    .env({
-        "PYTHONPATH": "/workspace",
-        "CUDA_DEVICE_MAX_CONNECTIONS": "1",
-        "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
-        "HF_HOME": "/mnt/halo/hf",
-        "HF_DATASETS_CACHE": "/mnt/halo/hf/datasets",
-        "TMPDIR": "/mnt/halo/tmp",
-        "HALO_DATA_ROOT": "/mnt/halo",
-        "HALO_IN_CONTAINER": "1",
-    })
+    .env(
+        {
+            "PYTHONPATH": "/workspace",
+            "CUDA_DEVICE_MAX_CONNECTIONS": "1",
+            "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+            "HF_HOME": "/mnt/halo/hf",
+            "HF_DATASETS_CACHE": "/mnt/halo/hf/datasets",
+            "TMPDIR": "/mnt/halo/tmp",
+            "HALO_DATA_ROOT": "/mnt/halo",
+            "HALO_IN_CONTAINER": "1",
+        }
+    )
     .add_local_dir(BRIEF, "/workspace/brief", ignore=["__pycache__", "*.pyc"])
 )
 # The served check runs in Halo's vLLM image as a sandbox: a Modal function cannot start there, because the
 # image's interpreter does not hold Modal's client. The image is pulled only when `served` runs. Its PYTHONPATH
 # loads Halo's vLLM patches, so brief/ goes beside it and not on it.
 serve_image = (
-    modal.Image.from_registry("public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0",
-                              setup_dockerfile_commands=["RUN ln -sf $(which python3) /usr/local/bin/python"])
+    modal.Image.from_registry(
+        "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0",
+        setup_dockerfile_commands=["RUN ln -sf $(which python3) /usr/local/bin/python"],
+    )
     .entrypoint([])
     .env({"HF_HOME": "/mnt/halo/hf"})
     .add_local_dir(BRIEF, "/opt/brief_eval/brief", ignore=["__pycache__", "*.pyc"])
@@ -89,8 +97,6 @@ common = {"image": image, "gpu": GPU, "volumes": {"/mnt/halo": volume}, "secrets
 
 def _run(cmd: list[str], cwd: str = "/workspace") -> dict:
     """Run one command in ``cwd``, stream its output to the Modal log, and keep the tail."""
-    import subprocess
-
     for sub in ("hf", "hf/datasets", "tmp", "checkpoints", "data", "brief_eval"):
         (Path("/mnt/halo") / sub).mkdir(parents=True, exist_ok=True)
     print("$", " ".join(cmd), flush=True)
@@ -120,12 +126,11 @@ def run_regress(argv: list[str]) -> dict:
 def merge_adapter(adapter: str, out: str) -> dict:
     """Merge a LoRA into the base model with Halo's tool, on the host's memory. The adapter directory carries the
     training chat template, so the merged checkpoint gets the base model's own template back."""
-    import shutil
+    from huggingface_hub import hf_hub_download  # noqa: PLC0415  (in the image, not on the launching host)
 
-    from huggingface_hub import hf_hub_download
-
-    result = _run(["python", "scripts/after_training/merge_peft_adapters.py", "--adapter_dir", adapter,
-                   "--output_dir", out])
+    result = _run(
+        ["python", "scripts/after_training/merge_peft_adapters.py", "--adapter_dir", adapter, "--output_dir", out]
+    )
     if result["returncode"] == 0:
         shutil.copy(hf_hub_download(MODEL, "chat_template.jinja"), Path(out) / "chat_template.jinja")
     volume.commit()
@@ -135,30 +140,60 @@ def merge_adapter(adapter: str, out: str) -> dict:
 @app.function(timeout=90 * 60, **common)
 def smoke_train(n_rows: int = 64, eval_limit: int = 24) -> list[dict]:
     """Tiny LoRA run on generated train-family rows (answer only), then the eval with and without the adapter."""
-    import json
-    import sys
-
-    sys.path.insert(0, "/workspace")
-    from brief.build_sets import TRAIN_SEED_START, build
-    from brief.tasks import TRAIN_FAMILIES, make_items
+    sys.path.insert(0, "/workspace")  # the package is importable only inside the container
+    from brief.build_sets import TRAIN_SEED_START, build  # noqa: PLC0415
+    from brief.tasks import TRAIN_FAMILIES, make_items  # noqa: PLC0415
 
     fixed = {i["hash"] for items in build().values() for i in items}
     rows = make_items(TRAIN_FAMILIES, TRAIN_SEED_START, per_cell=max(1, n_rows // 24), exclude=fixed)
     Path("/mnt/halo/data").mkdir(parents=True, exist_ok=True)
-    Path("/mnt/halo/data/smoke_sft.jsonl").write_text("".join(
-        json.dumps({"messages": [{"role": "user", "content": r["prompt"]},
-                                 {"role": "assistant", "content": f"Answer: {r['answer']}"}]}) + "\n" for r in rows))
+    Path("/mnt/halo/data/smoke_sft.jsonl").write_text(
+        "".join(
+            json.dumps(
+                {
+                    "messages": [
+                        {"role": "user", "content": r["prompt"]},
+                        {"role": "assistant", "content": f"Answer: {r['answer']}"},
+                    ]
+                }
+            )
+            + "\n"
+            for r in rows
+        )
+    )
 
     out_dir = "/mnt/halo/checkpoints/brief-smoke"
-    steps = [_run(["halo", "launch", "sft", "brief/configs/smoke-gemma4-26b-a4b-lora.yaml", "-n", "1",
-                   f"--output_dir={out_dir}", "--report_to=none"])]
+    steps = [
+        _run(
+            [
+                "halo",
+                "launch",
+                "sft",
+                "brief/configs/smoke-gemma4-26b-a4b-lora.yaml",
+                "-n",
+                "1",
+                f"--output_dir={out_dir}",
+                "--report_to=none",
+            ]
+        )
+    ]
     volume.commit()
     if steps[-1]["returncode"] != 0:
         return steps
     adapters = sorted(Path(out_dir).glob("checkpoint-*"), key=lambda p: int(p.name.split("-")[1]))
     adapter = str(adapters[-1]) if adapters else out_dir
-    shared = ["--model", MODEL, "--set", "eval_dev", "--limit", str(eval_limit), "--seeds", "0",
-              "--out", "/mnt/halo/brief_eval/smoke"]
+    shared = [
+        "--model",
+        MODEL,
+        "--set",
+        "eval_dev",
+        "--limit",
+        str(eval_limit),
+        "--seeds",
+        "0",
+        "--out",
+        "/mnt/halo/brief_eval/smoke",
+    ]
     steps.append(_run(["python", "brief/run_eval.py", *shared]))
     steps.append(_run(["python", "brief/run_eval.py", *shared, "--adapter", adapter]))
     volume.commit()
@@ -171,23 +206,45 @@ def finetune(completions: list[str], config: str, name: str, selection: str, see
     first: they hold the check that a training row renders as the eval's prompt followed by the reply. The set
     is kept on the volume and copied to the path the config trains from, whose copy in the repository it
     replaces for this run."""
-    import shutil
-
-    import yaml
+    import yaml  # noqa: PLC0415  (in the image, not on the launching host)
 
     built = f"/mnt/halo/data/{name}_sft.jsonl"
     steps = [_run(["python", "-m", "pytest", "brief/tests", "-q", "-c", "/dev/null", "--rootdir", "/workspace"])]
     if steps[-1]["returncode"] == 0:
-        steps.append(_run(["python", "brief/build_train.py", "--completions",
-                           *(f"/mnt/halo/brief_eval/{d}" for d in completions),
-                           "--out", built, "--selection", selection, *(["--seeds", *seeds] if seeds else [])]))
+        steps.append(
+            _run(
+                [
+                    "python",
+                    "brief/build_train.py",
+                    "--completions",
+                    *(f"/mnt/halo/brief_eval/{d}" for d in completions),
+                    "--out",
+                    built,
+                    "--selection",
+                    selection,
+                    *(["--seeds", *seeds] if seeds else []),
+                ]
+            )
+        )
     if steps[-1]["returncode"] == 0:
         trained_on = Path("/workspace") / yaml.safe_load(Path("/workspace", config).read_text())["dataset"][0]
         trained_on.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(built, trained_on)
         shutil.copy(f"{built}.stats.json", f"{trained_on}.stats.json")
-        steps.append(_run(["halo", "launch", "sft", config, "-n", "1",
-                           f"--output_dir=/mnt/halo/checkpoints/{name}", "--report_to=none"]))
+        steps.append(
+            _run(
+                [
+                    "halo",
+                    "launch",
+                    "sft",
+                    config,
+                    "-n",
+                    "1",
+                    f"--output_dir=/mnt/halo/checkpoints/{name}",
+                    "--report_to=none",
+                ]
+            )
+        )
     volume.commit()
     return steps
 
@@ -201,12 +258,36 @@ def _report(steps: list[dict]) -> None:
 
 
 @app.local_entrypoint()
-def baseline(set: str = "eval_dev", seeds: str = "0,1,2", thinking: str = "on", effort: str = "none",
-             limit: int = 0, batch_size: int = 16, max_new_tokens: int = 0, adapter: str = "",
-             fresh_seed: int = -1, per_cell: int = 0, levels: str = "", families: str = "",
-             system_prompt: str = "", ids: str = "") -> None:
-    argv = ["--model", MODEL, "--set", set, "--seeds", *seeds.split(","), "--thinking", thinking,
-            "--effort", effort, "--batch-size", str(batch_size)]
+def baseline(
+    set: str = "eval_dev",
+    seeds: str = "0,1,2",
+    thinking: str = "on",
+    effort: str = "none",
+    limit: int = 0,
+    batch_size: int = 16,
+    max_new_tokens: int = 0,
+    adapter: str = "",
+    fresh_seed: int = -1,
+    per_cell: int = 0,
+    levels: str = "",
+    families: str = "",
+    system_prompt: str = "",
+    ids: str = "",
+) -> None:
+    argv = [
+        "--model",
+        MODEL,
+        "--set",
+        set,
+        "--seeds",
+        *seeds.split(","),
+        "--thinking",
+        thinking,
+        "--effort",
+        effort,
+        "--batch-size",
+        str(batch_size),
+    ]
     if effort != "none":
         argv += ["--chat-template", "jinja-templates/gemma4/gemma4-reasoning-effort.jinja"]
     if limit:
@@ -234,8 +315,9 @@ def baseline(set: str = "eval_dev", seeds: str = "0,1,2", thinking: str = "on", 
 
 
 @app.local_entrypoint()
-def regress(adapter: str = "", public_items: int = 0, kinds: str = "", system_prompt: str = "",
-            thinking_on_items: int = -1) -> None:
+def regress(
+    adapter: str = "", public_items: int = 0, kinds: str = "", system_prompt: str = "", thinking_on_items: int = -1
+) -> None:
     argv = ["--model", MODEL, *(["--adapter", adapter] if adapter else [])]
     if public_items:
         argv += ["--public-items", str(public_items)]
@@ -257,8 +339,15 @@ def merge(adapter: str, out: str) -> None:
 
 
 @app.local_entrypoint()
-def served(model: str = MODEL, set: str = "eval_test", seeds: str = "0", requests_in_flight: int = 64,
-           fresh_seed: int = -1, per_cell: int = 0, limit: int = 0) -> None:
+def served(
+    model: str = MODEL,
+    set: str = "eval_test",
+    seeds: str = "0",
+    requests_in_flight: int = 64,
+    fresh_seed: int = -1,
+    per_cell: int = 0,
+    limit: int = 0,
+) -> None:
     """``model``: a Hub ID or a full checkpoint on the volume, such as the output of ``merge``."""
     argv = ["--set", set, "--seeds", *seeds.split(","), "--thinking", "off", "--batch-size", str(requests_in_flight)]
     if fresh_seed >= 0:
@@ -267,8 +356,19 @@ def served(model: str = MODEL, set: str = "eval_test", seeds: str = "0", request
         argv += ["--per-cell", str(per_cell)]
     if limit:
         argv += ["--limit", str(limit)]
-    sandbox = modal.Sandbox.create("bash", "-c", SERVE_SCRIPT, "serve", model, *argv, app=app, image=serve_image,
-                                   gpu=GPU, volumes={"/mnt/halo": volume}, timeout=90 * 60)
+    sandbox = modal.Sandbox.create(
+        "bash",
+        "-c",
+        SERVE_SCRIPT,
+        "serve",
+        model,
+        *argv,
+        app=app,
+        image=serve_image,
+        gpu=GPU,
+        volumes={"/mnt/halo": volume},
+        timeout=90 * 60,
+    )
     for line in sandbox.stdout:
         print(line, end="", flush=True)
     sandbox.wait()
@@ -282,8 +382,13 @@ def smoke() -> None:
 
 
 @app.local_entrypoint()
-def train(completions: str, config: str = "brief/configs/v1-gemma4-26b-a4b-lora.yaml", name: str = "brief-v1",
-          selection: str = "shortest", seeds: str = "") -> None:
+def train(
+    completions: str,
+    config: str = "brief/configs/v1-gemma4-26b-a4b-lora.yaml",
+    name: str = "brief-v1",
+    selection: str = "shortest",
+    seeds: str = "",
+) -> None:
     """``completions``: comma-separated directory names under brief_eval/ on the volume. The set is built to
     /mnt/halo/data/<name>_sft.jsonl and copied to the path the config's ``dataset`` names. ``seeds``: the
     sampling seeds to build from, every one when empty."""

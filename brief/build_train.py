@@ -53,8 +53,12 @@ SELECTIONS = {"shortest": select_shortest, "reliable": select_reliable}
 
 def completion_files(directories: list[str], seeds: list[int] | None) -> list[Path]:
     """The ``completions_seed<n>.jsonl`` files of the directories, all of them or only the seeds named."""
-    return sorted(f for d in directories for f in Path(d).glob("completions_seed*.jsonl")
-                  if seeds is None or int(f.stem.removeprefix("completions_seed")) in seeds)
+    return sorted(
+        f
+        for d in directories
+        for f in Path(d).glob("completions_seed*.jsonl")
+        if seeds is None or int(f.stem.removeprefix("completions_seed")) in seeds
+    )
 
 
 def require_train_only(records: list[dict], fixed_hashes: set[str]) -> None:
@@ -67,8 +71,12 @@ def require_train_only(records: list[dict], fixed_hashes: set[str]) -> None:
 
 
 def to_row(record: dict) -> dict:
-    return {"messages": [{"role": "user", "content": record["prompt"]},
-                         {"role": "assistant", "content": record["text"].strip()}]}
+    return {
+        "messages": [
+            {"role": "user", "content": record["prompt"]},
+            {"role": "assistant", "content": record["text"].strip()},
+        ]
+    }
 
 
 def stats(records: list[dict], chosen: dict[str, dict]) -> dict:
@@ -91,9 +99,12 @@ def stats(records: list[dict], chosen: dict[str, dict]) -> dict:
 
     out = block(records, list(chosen.values()))
     out["by_cell"] = {
-        f"{family}-L{level}": block([r for r in records if (r["family"], r["level"]) == (family, level)],
-                                    [r for r in chosen.values() if (r["family"], r["level"]) == (family, level)])
-        for family, level in sorted({(r["family"], r["level"]) for r in records})}
+        f"{family}-L{level}": block(
+            [r for r in records if (r["family"], r["level"]) == (family, level)],
+            [r for r in chosen.values() if (r["family"], r["level"]) == (family, level)],
+        )
+        for family, level in sorted({(r["family"], r["level"]) for r in records})
+    }
     return out
 
 
@@ -101,11 +112,20 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--completions", nargs="+", required=True, help="run_eval.py output directories")
     ap.add_argument("--out", required=True, help="the SFT set to write, one JSON row per line")
-    ap.add_argument("--selection", default="shortest", choices=sorted(SELECTIONS),
-                    help="shortest: the shortest correct reply. reliable: the same, among the sources whose "
-                         "samples of the problem are all correct")
-    ap.add_argument("--seeds", type=int, nargs="+", default=None,
-                    help="sampling seeds to read from each directory. Every seed found when omitted")
+    ap.add_argument(
+        "--selection",
+        default="shortest",
+        choices=sorted(SELECTIONS),
+        help="shortest: the shortest correct reply. reliable: the same, among the sources whose "
+        "samples of the problem are all correct",
+    )
+    ap.add_argument(
+        "--seeds",
+        type=int,
+        nargs="+",
+        default=None,
+        help="sampling seeds to read from each directory. Every seed found when omitted",
+    )
     args = ap.parse_args()
 
     files = completion_files(args.completions, args.seeds)
@@ -118,10 +138,17 @@ def main() -> None:
     chosen = SELECTIONS[args.selection](records)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text("".join(json.dumps(to_row(r), ensure_ascii=False) + "\n" for r in chosen.values()),
-                   encoding="utf-8", newline="\n")
-    summary = {"files": [f.as_posix() for f in files], "selection": args.selection, "seeds": args.seeds,
-               **stats(records, chosen)}
+    out.write_text(
+        "".join(json.dumps(to_row(r), ensure_ascii=False) + "\n" for r in chosen.values()),
+        encoding="utf-8",
+        newline="\n",
+    )
+    summary = {
+        "files": [f.as_posix() for f in files],
+        "selection": args.selection,
+        "seeds": args.seeds,
+        **stats(records, chosen),
+    }
     Path(f"{out}.stats.json").write_text(json.dumps(summary, indent=1), encoding="utf-8", newline="\n")
     print(json.dumps({k: v for k, v in summary.items() if k not in ("files", "by_cell")}, indent=1))
 

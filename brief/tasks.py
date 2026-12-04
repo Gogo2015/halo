@@ -21,8 +21,28 @@ from collections.abc import Callable
 LEVELS = (1, 2, 3, 4)
 ANSWER_LINE = "Finish with a last line of the form `Answer: <value>`."
 
-NAMES = ["Ana", "Ben", "Chloe", "Dev", "Elif", "Farid", "Grace", "Hugo", "Ines", "Jonas", "Kira", "Liam",
-         "Mina", "Noor", "Omar", "Priya", "Quinn", "Rosa", "Sven", "Tara"]
+NAMES = [
+    "Ana",
+    "Ben",
+    "Chloe",
+    "Dev",
+    "Elif",
+    "Farid",
+    "Grace",
+    "Hugo",
+    "Ines",
+    "Jonas",
+    "Kira",
+    "Liam",
+    "Mina",
+    "Noor",
+    "Omar",
+    "Priya",
+    "Quinn",
+    "Rosa",
+    "Sven",
+    "Tara",
+]
 ITEMS = ["marbles", "stickers", "books", "coins", "pencils", "stamps", "cards", "shells", "beads", "tokens"]
 WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
@@ -131,8 +151,7 @@ def set_count(rng: random.Random, level: int):
     if level <= 2:
         only_a, only_b, both, neither = (rng.randint(3, 25) for _ in range(4))
         total, a, b = only_a + only_b + both + neither, only_a + both, only_b + both
-        base = (f"In a group of {total} people, {a} like {a_name}, {b} like {b_name}, "
-                f"and {both} like both.")
+        base = f"In a group of {total} people, {a} like {a_name}, {b} like {b_name}, and {both} like both."
         if level == 1:
             return f"{base} How many like neither?", str(neither), "int"
         return f"{base} How many like exactly one of the two?", str(only_a + only_b), "int"
@@ -141,11 +160,13 @@ def set_count(rng: random.Random, level: int):
     a = reg["a"] + reg["ab"] + reg["ac"] + reg["abc"]
     b = reg["b"] + reg["ab"] + reg["bc"] + reg["abc"]
     c = reg["c"] + reg["ac"] + reg["bc"] + reg["abc"]
-    base = (f"In a group of {total} people, {a} like {a_name}, {b} like {b_name} and {c} like {c_name}. "
-            f"{reg['ab'] + reg['abc']} like both {a_name} and {b_name}, "
-            f"{reg['ac'] + reg['abc']} like both {a_name} and {c_name}, "
-            f"{reg['bc'] + reg['abc']} like both {b_name} and {c_name}, "
-            f"and {reg['abc']} like all three.")
+    base = (
+        f"In a group of {total} people, {a} like {a_name}, {b} like {b_name} and {c} like {c_name}. "
+        f"{reg['ab'] + reg['abc']} like both {a_name} and {b_name}, "
+        f"{reg['ac'] + reg['abc']} like both {a_name} and {c_name}, "
+        f"{reg['bc'] + reg['abc']} like both {b_name} and {c_name}, "
+        f"and {reg['abc']} like all three."
+    )
     if level == 3:
         return f"{base} How many like none of the three?", str(reg["none"]), "int"
     return f"{base} How many like exactly one of the three?", str(reg["a"] + reg["b"] + reg["c"]), "int"
@@ -158,7 +179,8 @@ def table_agg(rng: random.Random, level: int):
     rows[0] = (rows[0][0], cats[0], rows[0][2], rows[0][3])
     rows[1] = (rows[1][0], cats[1], rows[1][2], rows[1][3])
     table = "| item | category | quantity | unit price |\n|---|---|---|---|\n" + "\n".join(
-        f"| {g} | {c} | {q} | {p} |" for g, c, q, p in rows)
+        f"| {g} | {c} | {q} | {p} |" for g, c, q, p in rows
+    )
 
     def total(cat, min_q=0):
         return sum(q * p for _, c, q, p in rows if c == cat and q >= min_q)
@@ -170,13 +192,17 @@ def table_agg(rng: random.Random, level: int):
         q = f"What is the total cost (quantity times unit price) of the {cats[0]} items with quantity at least {t}?"
         ans = total(cats[0], t)
     elif level == 3:
-        q = (f"What is the total cost (quantity times unit price) of all {cats[0]} items minus the total cost "
-             f"of all {cats[1]} items?")
+        q = (
+            f"What is the total cost (quantity times unit price) of all {cats[0]} items minus the total cost "
+            f"of all {cats[1]} items?"
+        )
         ans = total(cats[0]) - total(cats[1])
     else:
         t = rng.randint(3, 7)
-        q = (f"Take the total cost (quantity times unit price) of the {cats[0]} items with quantity at least {t}, "
-             f"and subtract the total cost of all {cats[1]} items. What is the result?")
+        q = (
+            f"Take the total cost (quantity times unit price) of the {cats[0]} items with quantity at least {t}, "
+            f"and subtract the total cost of all {cats[1]} items. What is the result?"
+        )
         ans = total(cats[0], t) - total(cats[1])
     return f"{table}\n\n{q}", str(ans), "int"
 
@@ -260,9 +286,11 @@ def logic_order(rng: random.Random, level: int):
             clues = rest
     rng.shuffle(clues)
     ask = rng.randrange(len(people))
-    q = (f"{len(people)} people stand in a line, left to right: {', '.join(sorted(people))}. "
-         + " ".join(_clue_text(c) for c in clues)
-         + f" Who stands in position {ask + 1}, counting from the left starting at 1?")
+    q = (
+        f"{len(people)} people stand in a line, left to right: {', '.join(sorted(people))}. "
+        + " ".join(_clue_text(c) for c in clues)
+        + f" Who stands in position {ask + 1}, counting from the left starting at 1?"
+    )
     return q, order[ask], "str"
 
 
@@ -273,7 +301,9 @@ def schedule(rng: random.Random, level: int):
     for i in range(level + 1):
         ride = rng.randint(25, 215)
         t += ride
-        lines.append(f"Leg {i + 1} takes {ride // 60} h {ride % 60} min." if ride >= 60 else f"Leg {i + 1} takes {ride} min.")
+        lines.append(
+            f"Leg {i + 1} takes {ride // 60} h {ride % 60} min." if ride >= 60 else f"Leg {i + 1} takes {ride} min."
+        )
         if i < level:
             wait = rng.randint(8, 55)
             t += wait
@@ -281,9 +311,13 @@ def schedule(rng: random.Random, level: int):
     if level >= 3:
         shift = rng.choice([-5, -3, -2, 2, 3, 6])
         t += shift * 60
-        lines.append(f"The destination's clocks are {abs(shift)} hours {'ahead of' if shift > 0 else 'behind'} "
-                     "the starting point's.")
-        lines.append("What is the local time at the destination on arrival? Ignore the date. Give it as HH:MM, 24-hour.")
+        lines.append(
+            f"The destination's clocks are {abs(shift)} hours {'ahead of' if shift > 0 else 'behind'} "
+            "the starting point's."
+        )
+        lines.append(
+            "What is the local time at the destination on arrival? Ignore the date. Give it as HH:MM, 24-hour."
+        )
     else:
         lines.append("What time does the trip end? Ignore the date. Give it as HH:MM, 24-hour.")
     t %= 24 * 60
@@ -357,8 +391,7 @@ def seq_next(rng: random.Random, level: int):
             a, b = b, a + b
         return f"A sequence is defined by {rule}. What is a({k})?", str(b), "int"
     a = rng.randint(5, 60)
-    rule = (f"a(1) = {a}. For n > 1: if a(n-1) is even, a(n) = a(n-1) / 2; "
-            f"if a(n-1) is odd, a(n) = 3 * a(n-1) + 1")
+    rule = f"a(1) = {a}. For n > 1: if a(n-1) is even, a(n) = a(n-1) / 2; if a(n-1) is odd, a(n) = 3 * a(n-1) + 1"
     for _ in range(k - 1):
         a = a // 2 if a % 2 == 0 else 3 * a + 1
     return f"A sequence is defined by: {rule}. What is a({k})?", str(a), "int"
@@ -380,8 +413,10 @@ def unit_rate(rng: random.Random, level: int):
     if level >= 3:
         pause = rng.choice([10, 15, 20, 25])
         work[-1] -= pause
-        lines.append(f"They all start together and run for {span}, but {names[-1]} is stopped for {pause} minutes "
-                     "in the middle.")
+        lines.append(
+            f"They all start together and run for {span}, but {names[-1]} is stopped for {pause} minutes "
+            "in the middle."
+        )
     elif n_machines > 1:
         lines.append(f"They both run for {span}.")
     else:
@@ -392,18 +427,31 @@ def unit_rate(rng: random.Random, level: int):
 
 Family = Callable[[random.Random, int], tuple[str, str, str]]
 TRAIN_FAMILIES: dict[str, Family] = {
-    "arith_chain": arith_chain, "date_offset": date_offset, "code_trace": code_trace,
-    "set_count": set_count, "table_agg": table_agg, "base_mod": base_mod,
+    "arith_chain": arith_chain,
+    "date_offset": date_offset,
+    "code_trace": code_trace,
+    "set_count": set_count,
+    "table_agg": table_agg,
+    "base_mod": base_mod,
 }
 EVAL_FAMILIES: dict[str, Family] = {
-    "logic_order": logic_order, "schedule": schedule, "grid_walk": grid_walk,
-    "ledger": ledger, "seq_next": seq_next, "unit_rate": unit_rate,
+    "logic_order": logic_order,
+    "schedule": schedule,
+    "grid_walk": grid_walk,
+    "ledger": ledger,
+    "seq_next": seq_next,
+    "unit_rate": unit_rate,
 }
 FAMILIES = {**TRAIN_FAMILIES, **EVAL_FAMILIES}
 
 
-def make_items(families: dict[str, Family], seed: int, per_cell: int, exclude: set[str] | None = None,
-               levels: tuple[int, ...] = LEVELS) -> list[dict]:
+def make_items(
+    families: dict[str, Family],
+    seed: int,
+    per_cell: int,
+    exclude: set[str] | None = None,
+    levels: tuple[int, ...] = LEVELS,
+) -> list[dict]:
     """``per_cell`` distinct items for each (family, level). ``exclude`` holds prompt hashes to stay clear of.
     ``levels`` past LEVELS make longer problems where a family's size grows with the level."""
     seen = set(exclude or ())
@@ -422,7 +470,16 @@ def make_items(families: dict[str, Family], seed: int, per_cell: int, exclude: s
                 if digest in seen:
                     continue
                 seen.add(digest)
-                items.append({"id": f"{name}-L{level}-{seed}-{made}", "family": name, "level": level,
-                              "prompt": prompt, "answer": answer, "answer_type": answer_type, "hash": digest})
+                items.append(
+                    {
+                        "id": f"{name}-L{level}-{seed}-{made}",
+                        "family": name,
+                        "level": level,
+                        "prompt": prompt,
+                        "answer": answer,
+                        "answer_type": answer_type,
+                        "hash": digest,
+                    }
+                )
                 made += 1
     return items

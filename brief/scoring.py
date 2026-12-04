@@ -10,8 +10,9 @@ _ANSWER = re.compile(r"answer\s*:\s*(.+)", re.IGNORECASE)
 _NUMBER = re.compile(r"^-?\d[\d,]*(?:\.\d+)?")
 
 
-def split_completion(ids: list[int], eos_ids: set[int], open_id: int | None,
-                     close_id: int | None) -> tuple[list[int], list[int], bool]:
+def split_completion(
+    ids: list[int], eos_ids: set[int], open_id: int | None, close_id: int | None
+) -> tuple[list[int], list[int], bool]:
     """One generated row as ``(reasoning ids, visible ids, truncated)``. The row ends before its first end
     token, and is truncated when it has none. Reasoning runs through the first ``close_id``. A row that opens
     its reasoning with ``open_id`` and never closes it is all reasoning, so a draft answer inside an
@@ -88,10 +89,12 @@ def summarize(records: list[dict]) -> dict:
         }
 
     out = block(records)
-    out["by_family"] = {f: block([r for r in records if r["family"] == f])
-                        for f in sorted({r["family"] for r in records})}
-    out["by_level"] = {str(lv): block([r for r in records if r["level"] == lv])
-                       for lv in sorted({r["level"] for r in records})}
+    out["by_family"] = {
+        f: block([r for r in records if r["family"] == f]) for f in sorted({r["family"] for r in records})
+    }
+    out["by_level"] = {
+        str(lv): block([r for r in records if r["level"] == lv]) for lv in sorted({r["level"] for r in records})
+    }
     return out
 
 
@@ -101,7 +104,10 @@ def across_seeds(per_seed: dict[int, dict]) -> dict:
     out = {}
     for key in keys:
         values = [s[key] for s in per_seed.values()]
-        out[key] = {"mean": statistics.fmean(values),
-                    "std": statistics.stdev(values) if len(values) > 1 else 0.0, "values": values}
+        out[key] = {
+            "mean": statistics.fmean(values),
+            "std": statistics.stdev(values) if len(values) > 1 else 0.0,
+            "values": values,
+        }
     out["acc_at"] = {str(b): statistics.fmean(s["acc_at"][b] for s in per_seed.values()) for b in BUDGETS}
     return out

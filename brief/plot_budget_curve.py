@@ -44,27 +44,37 @@ def draw(curves: dict[str, list[float]], title: str) -> str:
     def y(value: float) -> float:
         return TOP + plot_h * (1 - value)
 
-    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {HEIGHT}" role="img" '
-           f'font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13">',
-           f"<title>{title}</title>", f'<rect width="{WIDTH}" height="{HEIGHT}" fill="#ffffff"/>',
-           f'<text x="{LEFT}" y="26" fill="{INK}" font-size="16" font-weight="600">{title}</text>',
-           f'<text x="{LEFT}" y="46" fill="{MUTED}">Share of items answered correctly within the token budget</text>']
+    out = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {HEIGHT}" role="img" '
+        f'font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13">',
+        f"<title>{title}</title>",
+        f'<rect width="{WIDTH}" height="{HEIGHT}" fill="#ffffff"/>',
+        f'<text x="{LEFT}" y="26" fill="{INK}" font-size="16" font-weight="600">{title}</text>',
+        f'<text x="{LEFT}" y="46" fill="{MUTED}">Share of items answered correctly within the token budget</text>',
+    ]
     for tick in (0, 0.25, 0.5, 0.75, 1):
-        out.append(f'<line x1="{LEFT}" x2="{LEFT + plot_w}" y1="{y(tick):.1f}" y2="{y(tick):.1f}" '
-                   f'stroke="{AXIS if tick == 0 else GRID}"/>')
+        out.append(
+            f'<line x1="{LEFT}" x2="{LEFT + plot_w}" y1="{y(tick):.1f}" y2="{y(tick):.1f}" '
+            f'stroke="{AXIS if tick == 0 else GRID}"/>'
+        )
         out.append(f'<text x="{LEFT - 8}" y="{y(tick) + 4:.1f}" fill="{MUTED}" text-anchor="end">{tick:.2f}</text>')
     for xk, budget in zip(x, BUDGETS, strict=True):
         out.append(f'<text x="{xk:.1f}" y="{TOP + plot_h + 20}" fill="{MUTED}" text-anchor="middle">{budget:,}</text>')
-    out.append(f'<text x="{LEFT + plot_w / 2:.1f}" y="{HEIGHT - 8}" fill="{MUTED}" text-anchor="middle">'
-               "token budget B (completion tokens, reasoning included)</text>")
+    out.append(
+        f'<text x="{LEFT + plot_w / 2:.1f}" y="{HEIGHT - 8}" fill="{MUTED}" text-anchor="middle">'
+        "token budget B (completion tokens, reasoning included)</text>"
+    )
     ends = spread_labels([y(values[-1]) for values in curves.values()])
     for (label, values), color, end in zip(curves.items(), COLORS, ends, strict=False):
         points = " ".join(f"{xk:.1f},{y(v):.1f}" for xk, v in zip(x, values, strict=True))
-        out.append(f'<polyline points="{points}" fill="none" stroke="{color}" stroke-width="2" '
-                   'stroke-linejoin="round"/>')
+        out.append(
+            f'<polyline points="{points}" fill="none" stroke="{color}" stroke-width="2" stroke-linejoin="round"/>'
+        )
         for xk, v, budget in zip(x, values, BUDGETS, strict=True):
-            out.append(f'<circle cx="{xk:.1f}" cy="{y(v):.1f}" r="4" fill="{color}" stroke="#ffffff" '
-                       f'stroke-width="2"><title>{label}, B = {budget:,}: {v:.3f}</title></circle>')
+            out.append(
+                f'<circle cx="{xk:.1f}" cy="{y(v):.1f}" r="4" fill="{color}" stroke="#ffffff" '
+                f'stroke-width="2"><title>{label}, B = {budget:,}: {v:.3f}</title></circle>'
+            )
         out.append(f'<circle cx="{x[-1] + 16:.1f}" cy="{end - 4:.1f}" r="4" fill="{color}"/>')
         out.append(f'<text x="{x[-1] + 26:.1f}" y="{end:.1f}" fill="{INK}">{label}</text>')
     return "\n".join([*out, "</svg>"]) + "\n"

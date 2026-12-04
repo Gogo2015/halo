@@ -1,0 +1,8 @@
+# brief/ holds command-line scripts and their tests, so it takes the ignores the root config gives scripts/**
+# and tests/**. Every other rule is the root's.
+extend = "../pyproject.toml"
+src = [".."]
+
+[lint.extend-per-file-ignores]
+"*.py" = ["T20"]
+"tests/**" = ["E402", "T20", "E741", "B007", "B023", "SIM117"]
