@@ -1,0 +1,279 @@
+{
+ "model": "google/gemma-4-26B-A4B-it",
+ "adapter": null,
+ "set": "eval_test",
+ "fresh_seed": null,
+ "n_items": 480,
+ "seeds": [
+  0
+ ],
+ "thinking": "off",
+ "effort": "none",
+ "chat_template": null,
+ "max_new_tokens": 2049,
+ "sampling": {
+  "do_sample": true,
+  "temperature": 1.0,
+  "top_p": 0.95,
+  "top_k": 64
+ },
+ "system_prompt": "Use as few tokens as you can. Write only the calculations you need, with no explanation, then the answer line.",
+ "levels": [
+  1,
+  2,
+  3,
+  4
+ ],
+ "families": null,
+ "ids": null,
+ "across_seeds": {
+  "accuracy": {
+   "mean": 0.9375,
+   "std": 0.0,
+   "values": [
+    0.9375
+   ]
+  },
+  "budget_avg_acc": {
+   "mean": 0.696875,
+   "std": 0.0,
+   "values": [
+    0.696875
+   ]
+  },
+  "mean_completion_tokens": {
+   "mean": 169.55833333333334,
+   "std": 0.0,
+   "values": [
+    169.55833333333334
+   ]
+  },
+  "mean_thinking_tokens": {
+   "mean": 0.0,
+   "std": 0.0,
+   "values": [
+    0.0
+   ]
+  },
+  "truncated": {
+   "mean": 0.0,
+   "std": 0.0,
+   "values": [
+    0.0
+   ]
+  },
+  "acc_at": {
+   "64": 0.15208333333333332,
+   "128": 0.47291666666666665,
+   "256": 0.7958333333333333,
+   "512": 0.8916666666666667,
+   "1024": 0.93125,
+   "2048": 0.9375
+  }
+ },
+ "per_seed": {
+  "0": {
+   "n": 480,
+   "accuracy": 0.9375,
+   "mean_completion_tokens": 169.55833333333334,
+   "median_completion_tokens": 127.0,
+   "mean_thinking_tokens": 0.0,
+   "truncated": 0.0,
+   "no_answer_line": 0.0,
+   "acc_at": {
+    "64": 0.15208333333333332,
+    "128": 0.47291666666666665,
+    "256": 0.7958333333333333,
+    "512": 0.8916666666666667,
+    "1024": 0.93125,
+    "2048": 0.9375
+   },
+   "budget_avg_acc": 0.696875,
+   "by_family": {
+    "grid_walk": {
+     "n": 80,
+     "accuracy": 0.95,
+     "mean_completion_tokens": 124.275,
+     "median_completion_tokens": 111.0,
+     "mean_thinking_tokens": 0.0,
+     "truncated": 0.0,
+     "no_answer_line": 0.0,
+     "acc_at": {
+      "64": 0.0875,
+      "128": 0.65,
+      "256": 0.9,
+      "512": 0.9375,
+      "1024": 0.95,
+      "2048": 0.95
+     },
+     "budget_avg_acc": 0.7458333333333332
+    },
+    "ledger": {
+     "n": 80,
+     "accuracy": 0.9375,
+     "mean_completion_tokens": 99.325,
+     "median_completion_tokens": 36.5,
+     "mean_thinking_tokens": 0.0,
+     "truncated": 0.0,
+     "no_answer_line": 0.0,
+     "acc_at": {
+      "64": 0.5,
+      "128": 0.625,
+      "256": 0.8625,
+      "512": 0.9375,
+      "1024": 0.9375,
+      "2048": 0.9375
+     },
+     "budget_avg_acc": 0.7999999999999999
+    },
+    "logic_order": {
+     "n": 80,
+     "accuracy": 0.9875,
+     "mean_completion_tokens": 411.35,
+     "median_completion_tokens": 382.5,
+     "mean_thinking_tokens": 0.0,
+     "truncated": 0.0,
+     "no_answer_line": 0.0,
+     "acc_at": {
+      "64": 0.0375,
+      "128": 0.0875,
+      "256": 0.3125,
+      "512": 0.725,
+      "1024": 0.95,
+      "2048": 0.9875
+     },
+     "budget_avg_acc": 0.5166666666666667
+    },
+    "schedule": {
+     "n": 80,
+     "accuracy": 0.75,
+     "mean_completion_tokens": 125.225,
+     "median_completion_tokens": 113.0,
+     "mean_thinking_tokens": 0.0,
+     "truncated": 0.0,
+     "no_answer_line": 0.0,
+     "acc_at": {
+      "64": 0.0375,
+      "128": 0.4625,
+      "256": 0.725,
+      "512": 0.75,
+      "1024": 0.75,
+      "2048": 0.75
+     },
+     "budget_avg_acc": 0.5791666666666667
+    },
+    "seq_next": {
+     "n": 80,
+     "accuracy": 1.0,
+     "mean_completion_tokens": 146.6375,
+     "median_completion_tokens": 140.0,
+     "mean_thinking_tokens": 0.0,
+     "truncated": 0.0,
+     "no_answer_line": 0.0,
+     "acc_at": {
+      "64": 0.0,
+      "128": 0.4375,
+      "256": 0.975,
+      "512": 1.0,
+      "1024": 1.0,
+      "2048": 1.0
+     },
+     "budget_avg_acc": 0.7354166666666666
+    },
+    "unit_rate": {
+     "n": 80,
+     "accuracy": 1.0,
+     "mean_completion_tokens": 110.5375,
+     "median_completion_tokens": 112.5,
+     "mean_thinking_tokens": 0.0,
+     "truncated": 0.0,
+     "no_answer_line": 0.0,
+     "acc_at": {
+      "64": 0.25,
+      "128": 0.575,
+      "256": 1.0,
+      "512": 1.0,
+      "1024": 1.0,
+      "2048": 1.0
+     },
+     "budget_avg_acc": 0.8041666666666667
+    }
+   },
+   "by_level": {
+    "1": {
+     "n": 120,
+     "accuracy": 0.9833333333333333,
+     "mean_completion_tokens": 94.25,
+     "median_completion_tokens": 70.0,
+     "mean_thinking_tokens": 0.0,
+     "truncated": 0.0,
+     "no_answer_line": 0.0,
+     "acc_at": {
+      "64": 0.36666666666666664,
+      "128": 0.8416666666666667,
+      "256": 0.9416666666666667,
+      "512": 0.9666666666666667,
+      "1024": 0.9833333333333333,
+      "2048": 0.9833333333333333
+     },
+     "budget_avg_acc": 0.8472222222222222
+    },
+    "2": {
+     "n": 120,
+     "accuracy": 0.9833333333333333,
+     "mean_completion_tokens": 149.46666666666667,
+     "median_completion_tokens": 114.5,
+     "mean_thinking_tokens": 0.0,
+     "truncated": 0.0,
+     "no_answer_line": 0.0,
+     "acc_at": {
+      "64": 0.08333333333333333,
+      "128": 0.5833333333333334,
+      "256": 0.875,
+      "512": 0.95,
+      "1024": 0.9833333333333333,
+      "2048": 0.9833333333333333
+     },
+     "budget_avg_acc": 0.7430555555555555
+    },
+    "3": {
+     "n": 120,
+     "accuracy": 0.9,
+     "mean_completion_tokens": 185.34166666666667,
+     "median_completion_tokens": 149.0,
+     "mean_thinking_tokens": 0.0,
+     "truncated": 0.0,
+     "no_answer_line": 0.0,
+     "acc_at": {
+      "64": 0.10833333333333334,
+      "128": 0.2916666666666667,
+      "256": 0.7166666666666667,
+      "512": 0.8666666666666667,
+      "1024": 0.8916666666666667,
+      "2048": 0.9
+     },
+     "budget_avg_acc": 0.6291666666666668
+    },
+    "4": {
+     "n": 120,
+     "accuracy": 0.8833333333333333,
+     "mean_completion_tokens": 249.175,
+     "median_completion_tokens": 183.0,
+     "mean_thinking_tokens": 0.0,
+     "truncated": 0.0,
+     "no_answer_line": 0.0,
+     "acc_at": {
+      "64": 0.05,
+      "128": 0.175,
+      "256": 0.65,
+      "512": 0.7833333333333333,
+      "1024": 0.8666666666666667,
+      "2048": 0.8833333333333333
+     },
+     "budget_avg_acc": 0.5680555555555555
+    }
+   },
+   "seconds": 842.9
+  }
+ }
+}

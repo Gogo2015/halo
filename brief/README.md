@@ -6,13 +6,11 @@ Goal: the same answers in fewer generated tokens. A local model that reasons for
 needs 200 is slow for no gain. The tuned model should keep the base model's accuracy on multi-step problems and
 spend fewer completion tokens, reasoning included.
 
-Status: data v1 is trained and scored on `eval_dev` (2026-12-03). With no system prompt it scores 0.699, level
-with the base model under a terse system prompt (0.694), and it is less accurate than both the base model
-with no prompt and the base model under that prompt. Data v2 scores 0.718 with no prompt. On 432 fresh items it leads the
-terse-prompt base model by 0.031 (95% interval 0.013 to 0.050) and is 2.7 points more accurate. Its accuracy
-is still below the unprompted base model's. A regression check on math, knowledge, format instructions and tool calls shows
-no drop against the base model. Data v3, a stricter pool for the same rule, scores 0.723 on those 432 items
-against 0.739 for v2, so v2 stays the candidate.
+Status, 2026-12-04: data v2 is the candidate. On `eval_test` (480 items, one seed, no system prompt) it scores
+0.739, against 0.432 for the base model, 0.617 for the base model under a "be brief" system prompt and 0.697
+under a terse one. It is correct on 0.983 of the items and the unprompted base model on 0.988. On 432 other
+fresh items the accuracy gap is wider, 0.969 against 0.998. A regression check on math, knowledge, format
+instructions and tool calls shows no drop. Data v1 and data v3 scored below v2.
 
 ## Smoke test, 2026-12-03
 
@@ -348,4 +346,54 @@ modal run brief/modal_app.py::train --completions <the five directories under br
 modal run brief/modal_app.py::baseline --set eval_dev --fresh-seed 777 --per-cell 18 --seeds 0,1 --thinking off \
     --batch-size 72 --adapter /mnt/halo/checkpoints/brief-v3/checkpoint-177
 python brief/compare.py <v3 output directory> <v2 output directory>
+```
+
+## Data v2 on eval_test, 2026-12-04
+
+`eval_test` was not used for any choice before this run. 480 items, thinking off, one sampling seed (seed 0),
+so there is no spread over seeds in this table. The eval's default is three seeds.
+
+| Model | System prompt | budget_avg_acc | correct within 2,048 | mean tokens |
+|---|---|---|---|---|
+| base | none | 0.432 | 0.988 | 527 |
+| base | "Be brief. ..." | 0.617 | 0.983 | 267 |
+| base | terse | 0.697 | 0.938 | 170 |
+| data v2, checkpoint-177 | none | 0.739 | 0.983 | 173 |
+
+Correct within each budget:
+
+| Model | System prompt | 64 | 128 | 256 | 512 | 1,024 | 2,048 |
+|---|---|---|---|---|---|---|---|
+| base | none | 0.000 | 0.000 | 0.052 | 0.615 | 0.938 | 0.988 |
+| base | "Be brief. ..." | 0.033 | 0.154 | 0.640 | 0.910 | 0.979 | 0.983 |
+| base | terse | 0.152 | 0.473 | 0.796 | 0.892 | 0.931 | 0.938 |
+| data v2, checkpoint-177 | none | 0.194 | 0.506 | 0.844 | 0.927 | 0.981 | 0.983 |
+
+Differences per item from `compare.py`, with a 95% interval from 10,000 resamples of the 480 items:
+
+| Difference, v2 minus | budget_avg_acc | correct within 2,048 |
+|---|---|---|
+| base with no prompt | +0.307 (+0.293 to +0.321) | -0.004 (-0.019 to +0.010) |
+| base with "be brief" | +0.123 (+0.109 to +0.137) | 0.000 (-0.015 to +0.015) |
+| base with the terse prompt | +0.042 (+0.023 to +0.063) | +0.046 (+0.023 to +0.071) |
+
+v2 with no system prompt is ahead of the terse prompt at every budget, and ahead of "be brief" at every budget
+up to 1,024; at 2,048 those two are level. The terse prompt gets its short replies by giving up accuracy
+(0.750 correct on `schedule`), and v2 does not (0.975).
+
+The unprompted base model was also scored on the 432 fresh items of the earlier section, seed 0: 0.437, 0.998
+correct, 521 tokens. Against it v2 (two seeds) leads by 0.302 (+0.285 to +0.318) and is 2.9 points less
+accurate (-0.043 to -0.016). So the two item sets disagree on what v2 costs in accuracy: 0.4 points on
+`eval_test`, inside the noise, and 2.9 points on the fresh items, outside it. On `eval_test` the base model
+loses 3 of its 6 misses to the 2,049-token cap.
+
+```bash
+modal run brief/modal_app.py::baseline --set eval_test --seeds 0 --thinking off --batch-size 72
+modal run brief/modal_app.py::baseline --set eval_test --seeds 0 --thinking off --batch-size 72 \
+    --system-prompt '<be brief>'                                                      # and '<terse>'
+modal run brief/modal_app.py::baseline --set eval_test --seeds 0 --thinking off --batch-size 72 \
+    --adapter /mnt/halo/checkpoints/brief-v2/checkpoint-177
+modal run brief/modal_app.py::baseline --set eval_dev --fresh-seed 777 --per-cell 18 --seeds 0 --thinking off \
+    --batch-size 72
+python brief/compare.py <v2 output directory> <base output directory>
 ```
