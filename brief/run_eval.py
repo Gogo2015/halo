@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import random
 import sys
 import time
@@ -76,6 +77,8 @@ class HFBackend:
     """transformers ``generate`` on one GPU, with an optional PEFT adapter."""
 
     def __init__(self, args):
+        # A batch's cache grows every step, and the default allocator runs out of memory near a full GPU.
+        os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
         # The served backend and the CPU tests run where torch, Halo and PEFT are not installed.
         import torch  # noqa: PLC0415
         from transformers import AutoModelForCausalLM, AutoTokenizer  # noqa: PLC0415
