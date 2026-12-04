@@ -264,6 +264,8 @@ def main() -> None:
         tag += f"-sys_{hashlib.sha256(args.system_prompt.encode()).hexdigest()[:8]}"
     if args.families or args.levels != list(LEVELS):
         tag += "-L" + "_".join(map(str, args.levels)) + ("-" + "_".join(args.families) if args.families else "")
+    if args.limit:  # a slice must not overwrite the full run of the same model
+        tag += f"-n{args.limit}"
     if args.backend == "served":  # the same model scored through another engine is another run
         tag += "-served"
     if args.ids:
