@@ -283,8 +283,8 @@ five tools on offer. One sampling seed, thinking off, cap 768 tokens, same sampl
 
 On math and knowledge together, 164 items are right for both models, 8 for the base model only and 7 for v2
 only. The one instruction v2 misses asks for at least 40 words in capitals and gets 36. On the eight plain
-"Explain ..." prompts both models run to the 768-token cap (517 and 498 words), so v2 does not turn every
-reply terse. Its math and knowledge replies are shorter at the same pass rate.
+"Explain ..." prompts both models write about 500 words (517 and 498), so v2 does not turn every reply terse.
+Of the 56 instruction replies, 4 of the base model's and 5 of v2's reach the 768-token cap. Its math and knowledge replies are shorter at the same pass rate.
 
 Ten items of each kind also ran with thinking on. v2 still reasons there (48 to 695 thinking tokens per kind,
 against 110 to 715 for the base model), and math and tool calls pass at the same rate (9 of 10 and 10 of 10 for
@@ -579,3 +579,50 @@ modal run brief/modal_app.py::merge --adapter /mnt/halo/checkpoints/brief-v2/che
 modal run brief/modal_app.py::served --set eval_test --seeds 0,1,2
 modal run brief/modal_app.py::served --set eval_test --seeds 0,1,2 --model /mnt/halo/merged/brief-v2
 ```
+
+## From a clean clone, 2026-12-04
+
+A check that the commands the manifest names give the result from the repository alone. A fresh clone of the
+branch, Halo's unmodified image `public.ecr.aws/whitecircle/halo:hopper-1.3.0`, one H100, no token.
+
+Retraining. `modal_app.py::train` rebuilt the training set from the sampled replies and it came out
+byte-identical to `train/brief-v2_sft.jsonl`. The run's loss follows the first run's to within 0.0007 at
+every logged step. The retrained adapter on `eval_test`, three seeds:
+
+| Adapter | budget_avg_acc | correct within 2,048 | mean tokens |
+|---|---|---|---|
+| the first run, `brief-v2/checkpoint-177` | 0.726 (0.011) | 0.968 (0.015) | 175 |
+| the rerun, `brief-v2-rerun/checkpoint-177` | 0.731 (0.003) | 0.969 (0.005) | 168 |
+
+The rerun minus the first run: +0.004 (-0.004 to +0.013) on the headline and +0.001 (-0.010 to +0.011) on
+accuracy. The rerun minus the base model: +0.297 (+0.284 to +0.309) and -0.023 (-0.035 to -0.012).
+
+The training command by itself, with the clone mounted at `/workspace` and no environment variable set, ran
+177 steps and saved the adapter in 335 seconds, model load included, and wrote nothing into the checkout:
+
+```bash
+halo launch sft brief/configs/v2-gemma4-26b-a4b-lora.yaml -n 1 --output_dir=/tmp/brief-v2 --report_to=none
+```
+
+The short check the manifest's `run.command` runs, 48 evenly spaced `eval_test` items at seed 0:
+
+```bash
+python brief/run_eval.py --model google/gemma-4-26B-A4B-it --thinking off --limit 48 --seeds 0 --batch-size 48 \
+    --adapter <adapter>
+```
+
+| Model | budget_avg_acc | correct within 2,048 | mean tokens |
+|---|---|---|---|
+| base | 0.434 | 1.000 | 508 |
+| the first run's adapter | 0.694 | 0.938 | 162 |
+
+With an empty model cache it took 336 seconds: 161 for the 49 GB download and 135 for the 715 generation
+steps. It peaks at 62 GiB. A second run with the model cached took 216 seconds and gave the same score, so
+the slice repeats exactly on the same hardware. A slice of 48 items at one seed is a smoke test and not a measurement: the same
+adapter scores 0.731 on 96 items and 0.726 on all 480 at three seeds.
+
+Two things the clean runs found. A batch of 96 runs out of memory on an 80 GB H100 for the base model, and
+for the adapter too unless `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` is set, which the Modal image
+did and the plain image does not. `run_eval.py` now sets it when the caller has not, and the judged commands
+use batches of 72 and 48. `halo launch` reads the dataset path against `/workspace`, so the checkout has to be
+mounted there, as Halo's own launcher mounts it.

@@ -205,10 +205,11 @@ problems above, where that prompt costs five points of accuracy, and any setting
 control the system prompt.</p>
 
 <h3>Does it still do other work</h3>
-<p>A smaller regression check has 56 format instructions with a programmatic check and 20 tool-call requests
-with five tools on offer. The tuned model passes 0.98 of the format checks against 1.00, and 20 of 20 tool
-calls like the base model. On eight plain "Explain ..." prompts both models write to the 768-token cap, so the
-adapter does not make every reply terse.</p>
+<p>A smaller regression check has 48 format instructions with a programmatic check, eight plain
+"Explain ..." prompts and 20 tool-call requests with five tools on offer. The tuned model passes 0.98 of the
+format checks against 1.00, and 20 of 20 tool calls like the base model. On the eight "Explain ..." prompts
+the base model writes 517 words on average and the tuned model 498, so the adapter does not make every reply
+terse.</p>
 
 <h3>Thinking on</h3>
 <p>Every training row has thinking off, and every number above is thinking off. On the 144 dev problems with
@@ -233,7 +234,7 @@ tuned model is served as a merged checkpoint made with Halo's <code>merge_peft_a
 and is 1.9 points less accurate (-0.030 to -0.008).</p>
 
 <h2>What did not help</h2>
-<p>I built the training set three ways and scored each on 432 fresh problems, two seeds.</p>
+<p>I built the training set four ways and scored each on 432 fresh problems, two seeds.</p>
 <div class="wide"><table>
   <tr><th>Training set</th><th>rows</th><th>budget_avg_acc</th><th>correct within 2,048</th><th>mean tokens</th></tr>
   <tr><td>v1: 720 short problems, shortest correct reply</td><td>714</td><td>0.741</td><td>0.953</td><td>147</td></tr>
@@ -260,7 +261,7 @@ with the prompt removed. Nothing I added on top raised the headline.</p>
 <h2>Limits</h2>
 <ul>
   <li>The adapter gives up 2.4 points of accuracy on the held-out problems. By level its accuracy is 0.983,
-  0.981, 0.972 and 0.936, so the loss is mostly on the hardest problems. Its misses are in
+  0.981, 0.972 and 0.936, so the loss is largest on the hardest problems. Its misses are in
   <code>ledger</code> (0.933), <code>logic_order</code> (0.954), <code>grid_walk</code> (0.958) and
   <code>schedule</code> (0.963).</li>
   <li>The eval problems are synthetic and in English. GSM8K and MMLU are the only public sets I ran, at one
@@ -308,7 +309,7 @@ python -m pytest brief/tests -q</code></pre>
   <li><b>Modal.</b> Every GPU job ran on Modal, one H100 per job: sampling the base model, the Halo SFT runs,
   every eval and regression check, and the vLLM server in a sandbox. Each job runs Halo's public image, and
   results are kept on a Modal volume. <code>brief/modal_app.py</code> has one entry point per step. Spend
-  through Dec 4 was $85.78, all of it competition credits. A training run is 3 minutes. Most of the time went to
+  through Dec 4 was $97.35, all of it competition credits. A training run is 3 minutes. Most of the time went to
   scoring.</li>
   <li><b>Hugging Face.</b> The Hub serves the base model, GSM8K and MMLU. It hosts the adapter, the dataset and
   this page.</li>
