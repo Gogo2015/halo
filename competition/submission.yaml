@@ -138,7 +138,7 @@ finetune:
   generated_with: ["Modal: google/gemma-4-26B-A4B-it"]    # models that generated the data, each as "<service>: <model>"
   eval_command: "python brief/run_eval.py --model google/gemma-4-26B-A4B-it --thinking off --batch-size 72"      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
   eval_data: "brief/data/eval_test.jsonl"         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
-  post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
+  post: "https://x.com/gauravmitra_/status/2128975922480959623"              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
                         # about what you fine-tuned with Halo, with a link to your writeup
 
 # ------------------------------------------------------------------------------------------------------------
