@@ -309,7 +309,7 @@ python -m pytest brief/tests -q</code></pre>
   <li><b>Modal.</b> Every GPU job ran on Modal, one H100 per job: sampling the base model, the Halo SFT runs,
   every eval and regression check, and the vLLM server in a sandbox. Each job runs Halo's public image, and
   results are kept on a Modal volume. <code>brief/modal_app.py</code> has one entry point per step. Spend
-  through Dec 4 was $97.35, all of it competition credits. A training run is 3 minutes. Most of the time went to
+  through Dec 4 was $97.19, all of it competition credits. A training run is 3 minutes. Most of the time went to
   scoring.</li>
   <li><b>Hugging Face.</b> The Hub serves the base model, GSM8K and MMLU. It hosts the adapter, the dataset and
   this page.</li>
