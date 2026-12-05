@@ -4,6 +4,7 @@
     python brief/run_eval.py --model google/gemma-4-26B-A4B-it --adapter <hub repo or path>
     python brief/run_eval.py --model google/gemma-4-26B-A4B-it --fresh-seed 777      # new items, same kind
     python brief/run_eval.py --model <name> --backend served --base-url http://<host>:8000/v1 --thinking off
+    python brief/run_eval.py --model openai/gpt-oss-20b --backend served_raw --effort low    # reasoning, served
 
 It prints one JSON summary and writes every completion to ``--out`` (outside the repository by default), so
 failures can be read one by one. The headline number is ``budget_avg_acc`` (see brief/scoring.py). Sampling
@@ -40,6 +41,11 @@ HERE = Path(__file__).resolve().parent
 SAMPLING = {"do_sample": True, "temperature": 1.0, "top_p": 0.95, "top_k": 64}
 THOUGHT_OPEN, THOUGHT_CLOSE = "<|channel>", "<channel|>"  # Gemma 4 opens and closes its reasoning channel with these
 FINAL_HEADER = "<|channel|>final<|message|>"  # gpt-oss (harmony) opens the reply the user reads with this
+# The same sampling for a server, with the two settings a server may default otherwise switched off.
+SERVED_SAMPLING = {k: SAMPLING[k] for k in ("temperature", "top_p", "top_k")} | {
+    "min_p": 0.0,
+    "repetition_penalty": 1.0,
+}
 
 
 def load_items(args) -> list[dict]:
@@ -82,34 +88,20 @@ class MockBackend:
         return out
 
 
-class HFBackend:
-    """transformers ``generate`` on one GPU, with an optional PEFT adapter."""
+class TokenizerBackend:
+    """What the backends that hold the model's tokenizer share: the prompt a problem renders to, and how a
+    generated row splits into reasoning and the reply."""
 
-    def __init__(self, args):
-        # A batch's cache grows every step, and the default allocator runs out of memory near a full GPU.
-        os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
-        # The served backend and the CPU tests run where torch, Halo and PEFT are not installed.
-        import torch  # noqa: PLC0415
-        from transformers import AutoModelForCausalLM, AutoTokenizer  # noqa: PLC0415
+    def __init__(self, args, eos_token_id: int | list[int]):
+        # The chat-served backend and the CPU tests run where transformers is not installed.
+        from transformers import AutoTokenizer  # noqa: PLC0415
 
-        from halo.model_loading.finalization import finalize_loaded_model  # noqa: PLC0415
-
-        self.torch, self.args = torch, args
+        self.args = args
         self.tok = AutoTokenizer.from_pretrained(args.model)
         self.tok.padding_side = "left"
         if args.chat_template:
             self.tok.chat_template = Path(args.chat_template).read_text()
-        self.model = AutoModelForCausalLM.from_pretrained(args.model, dtype=torch.bfloat16, device_map="auto")
-        # Halo's rule for any load that reaches a forward: recompute the non-persistent buffers (RoPE tables,
-        # Gemma's embed_scale) in fp32, as its training loads do.
-        finalize_loaded_model(self.model)
-        if args.adapter:
-            from peft import PeftModel  # noqa: PLC0415
-
-            self.model = PeftModel.from_pretrained(self.model, args.adapter)
-        self.model.eval()
-        eos = self.model.generation_config.eos_token_id
-        self.eos_ids = set(eos if isinstance(eos, list) else [eos])
+        self.eos_ids = set(eos_token_id if isinstance(eos_token_id, list) else [eos_token_id])
         self.open_id, self.close_id = (
             t if isinstance(t, int) and t != self.tok.unk_token_id else None
             for t in map(self.tok.convert_tokens_to_ids, (THOUGHT_OPEN, THOUGHT_CLOSE))
@@ -133,6 +125,50 @@ class HFBackend:
             **kwargs,
         )
 
+    def split(self, ids: list[int]) -> tuple[list[int], list[int], bool]:
+        if self.final_header:
+            return split_at_final_channel(ids, self.eos_ids, self.final_header)
+        return split_completion(ids, self.eos_ids, self.open_id, self.close_id)
+
+    def records(self, rows) -> list[dict]:
+        """The scored record of each ``(reasoning ids, visible ids, truncated)`` row."""
+        return [
+            {
+                "text": self.tok.decode(visible, skip_special_tokens=True),
+                # harmony reasoning keeps its channel headers, so analysis can be told from a tool call
+                "reasoning": self.tok.decode(thought, skip_special_tokens=not self.final_header),
+                "completion_tokens": len(thought) + len(visible),
+                "thinking_tokens": len(thought),
+                "truncated": truncated,
+            }
+            for thought, visible, truncated in rows
+        ]
+
+
+class HFBackend(TokenizerBackend):
+    """transformers ``generate`` on one GPU, with an optional PEFT adapter."""
+
+    def __init__(self, args):
+        # A batch's cache grows every step, and the default allocator runs out of memory near a full GPU.
+        os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+        # The served backends and the CPU tests run where torch, Halo and PEFT are not installed.
+        import torch  # noqa: PLC0415
+        from transformers import AutoModelForCausalLM  # noqa: PLC0415
+
+        from halo.model_loading.finalization import finalize_loaded_model  # noqa: PLC0415
+
+        self.torch = torch
+        self.model = AutoModelForCausalLM.from_pretrained(args.model, dtype=torch.bfloat16, device_map="auto")
+        # Halo's rule for any load that reaches a forward: recompute the non-persistent buffers (RoPE tables,
+        # Gemma's embed_scale) in fp32, as its training loads do.
+        finalize_loaded_model(self.model)
+        if args.adapter:
+            from peft import PeftModel  # noqa: PLC0415
+
+            self.model = PeftModel.from_pretrained(self.model, args.adapter)
+        self.model.eval()
+        super().__init__(args, self.model.generation_config.eos_token_id)
+
     def generate_prompts(self, prompts, seed, max_new_tokens):
         """One ``(reasoning ids, visible ids, truncated)`` per rendered prompt, in the order given."""
         torch = self.torch
@@ -155,26 +191,59 @@ class HFBackend:
                 flush=True,
             )
             for row, i in zip(out[:, enc["input_ids"].shape[1] :].tolist(), idx, strict=True):
-                results[i] = (
-                    split_at_final_channel(row, self.eos_ids, self.final_header)
-                    if self.final_header
-                    else split_completion(row, self.eos_ids, self.open_id, self.close_id)
-                )
+                results[i] = self.split(row)
         return results
 
     def generate(self, items, seed, max_new_tokens):
-        rows = self.generate_prompts([self.render(item) for item in items], seed, max_new_tokens)
-        return [
-            {
-                "text": self.tok.decode(visible, skip_special_tokens=True),
-                # harmony reasoning keeps its channel headers, so analysis can be told from a tool call
-                "reasoning": self.tok.decode(thought, skip_special_tokens=not self.final_header),
-                "completion_tokens": len(thought) + len(visible),
-                "thinking_tokens": len(thought),
-                "truncated": truncated,
-            }
-            for thought, visible, truncated in rows
-        ]
+        return self.records(self.generate_prompts([self.render(item) for item in items], seed, max_new_tokens))
+
+
+def post_json(url: str, body: dict) -> dict:
+    request = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=3600) as response:  # noqa: S310 - the address is the caller's
+        return json.load(response)
+
+
+def ask_each(ask, items, seed, max_new_tokens, in_flight: int) -> list:
+    """``ask(item, request seed, max_new_tokens)`` for every item, ``in_flight`` at a time, in the order given.
+    Each request gets its own seed, derived from the sampling seed and the item's place."""
+    with ThreadPoolExecutor(in_flight) as pool:
+        return list(
+            pool.map(
+                lambda numbered: ask(numbered[1], seed * 1_000_000 + numbered[0], max_new_tokens), enumerate(items)
+            )
+        )
+
+
+class RawServedBackend(TokenizerBackend):
+    """A model behind an OpenAI-compatible completions endpoint (vLLM). The prompt is rendered here and sent as
+    token ids, and the reply comes back as token ids, so a row is split and counted as the transformers backend
+    does it, reasoning included. ``--batch-size`` is the number of requests in flight."""
+
+    def __init__(self, args):
+        from transformers import GenerationConfig  # noqa: PLC0415
+
+        super().__init__(args, GenerationConfig.from_pretrained(args.model).eos_token_id)
+
+    def ask(self, item, seed, max_new_tokens):
+        body = {
+            "model": self.args.served_model,
+            "prompt": self.tok.encode(self.render(item), add_special_tokens=False),
+            "max_tokens": max_new_tokens,
+            "seed": seed,
+            **SERVED_SAMPLING,
+            "stop_token_ids": sorted(self.eos_ids),
+            "return_token_ids": True,
+        }
+        choice = post_json(f"{self.args.base_url}/completions", body)["choices"][0]
+        ids = choice["token_ids"]
+        # A finished row can come back without its end token, and split() tells a cut row by the missing one.
+        if choice["finish_reason"] != "length" and not self.eos_ids.intersection(ids):
+            ids = [*ids, min(self.eos_ids)]
+        return self.split(ids)
+
+    def generate(self, items, seed, max_new_tokens):
+        return self.records(ask_each(self.ask, items, seed, max_new_tokens, self.args.batch_size))
 
 
 class ServedBackend:
@@ -192,20 +261,10 @@ class ServedBackend:
             "messages": [*system, {"role": "user", "content": item["prompt"]}],
             "max_tokens": max_new_tokens,
             "seed": seed,
-            "temperature": SAMPLING["temperature"],
-            "top_p": SAMPLING["top_p"],
-            "top_k": SAMPLING["top_k"],
-            "min_p": 0.0,
-            "repetition_penalty": 1.0,
+            **SERVED_SAMPLING,
             "chat_template_kwargs": {"enable_thinking": False},
         }
-        request = urllib.request.Request(
-            f"{self.args.base_url}/chat/completions",
-            data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json"},
-        )
-        with urllib.request.urlopen(request, timeout=3600) as response:  # noqa: S310 - the address is the caller's
-            reply = json.load(response)
+        reply = post_json(f"{self.args.base_url}/chat/completions", body)
         choice = reply["choices"][0]
         if choice["message"].get("reasoning"):
             raise RuntimeError("the server returned reasoning for a request with thinking off")
@@ -219,13 +278,7 @@ class ServedBackend:
         }
 
     def generate(self, items, seed, max_new_tokens):
-        with ThreadPoolExecutor(self.args.batch_size) as pool:  # one request seed per (sampling seed, item)
-            return list(
-                pool.map(
-                    lambda numbered: self.ask(numbered[1], seed * 1_000_000 + numbered[0], max_new_tokens),
-                    enumerate(items),
-                )
-            )
+        return ask_each(self.ask, items, seed, max_new_tokens, self.args.batch_size)
 
 
 def main() -> None:
@@ -263,8 +316,14 @@ def main() -> None:
         "reply that uses the whole budget, and no metric reads anything longer",
     )
     ap.add_argument("--batch-size", type=int, default=16)
-    ap.add_argument("--backend", default="hf", choices=["hf", "served", "mock"])
-    ap.add_argument("--base-url", default="http://127.0.0.1:8000/v1", help="the served backend's endpoint")
+    ap.add_argument(
+        "--backend",
+        default="hf",
+        choices=["hf", "served", "served_raw", "mock"],
+        help="served: the server's chat endpoint, thinking off. served_raw: its completions endpoint on token "
+        "ids, with thinking, effort and the chat template applied here",
+    )
+    ap.add_argument("--base-url", default="http://127.0.0.1:8000/v1", help="a served backend's endpoint")
     ap.add_argument("--served-model", default=None, help="model name the server answers to; --model when omitted")
     ap.add_argument("--out", default="/tmp/brief_eval", help="directory for completions and the summary")
     args = ap.parse_args()
@@ -272,11 +331,13 @@ def main() -> None:
         ap.error("--levels and --families shape fresh items, so they need --fresh-seed")
     if args.backend == "served" and (args.thinking == "on" or args.adapter or args.chat_template):
         ap.error("the served backend scores thinking off; the server holds the adapter and the chat template")
+    if args.backend == "served_raw" and args.adapter:
+        ap.error("a served backend's server holds the adapter")
     args.served_model = args.served_model or args.model
 
     items = load_items(args)
-    backends = {"mock": MockBackend, "served": lambda: ServedBackend(args), "hf": lambda: HFBackend(args)}
-    backend = backends[args.backend]()
+    backends = {"mock": MockBackend, "served": ServedBackend, "served_raw": RawServedBackend, "hf": HFBackend}
+    backend = MockBackend() if args.backend == "mock" else backends[args.backend](args)
     fresh = f"fresh{args.fresh_seed}" + ("_train" if args.set == "infamily_test" else "")
     # an adapter is named by its last two path parts: the run and its checkpoint
     name = "-".join(Path(args.adapter).parts[-2:]) if args.adapter else Path(args.model).name
@@ -289,8 +350,8 @@ def main() -> None:
         tag += "-L" + "_".join(map(str, args.levels)) + ("-" + "_".join(args.families) if args.families else "")
     if args.limit:  # a slice must not overwrite the full run of the same model
         tag += f"-n{args.limit}"
-    if args.backend == "served":  # the same model scored through another engine is another run
-        tag += "-served"
+    if args.backend.startswith("served"):  # the same model scored through another engine is another run
+        tag += f"-{args.backend}"
     if args.ids:
         tag += f"-ids_{hashlib.sha256(' '.join(sorted(args.ids)).encode()).hexdigest()[:8]}"
     out_dir = Path(args.out) / tag

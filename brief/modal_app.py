@@ -3,11 +3,17 @@
     modal run brief/modal_app.py::baseline                 # base model on eval_dev, 3 seeds
     modal run brief/modal_app.py::baseline --set eval_test # the headline set
     modal run brief/modal_app.py::smoke                    # 20 LoRA steps, then the eval on the adapter
+    modal run brief/modal_app.py::smoke --model openai/gpt-oss-20b --analysis --effort low
+        --config brief/configs/smoke-gptoss-20b-lora.yaml                  # the same for gpt-oss, SFT
+    modal run brief/modal_app.py::smoke --model openai/gpt-oss-20b --analysis --effort low --method grpo/offline
+        --config brief/configs/smoke-gptoss-20b-grpo.yaml                  # and offline GRPO
     modal run brief/modal_app.py::train --completions <dirs under brief_eval> --config <yaml> --name <run>
                                         [--selection reliable] [--seeds 0,1]
     modal run brief/modal_app.py::regress [--adapter <path on the volume>]   # the regression check
     modal run brief/modal_app.py::merge --adapter <path on the volume> --out <path on the volume>
     modal run brief/modal_app.py::served [--model <merged checkpoint>]   # the eval through vLLM
+    modal run brief/modal_app.py::served --model openai/gpt-oss-20b --settings low+sys,low
+        --system-prompt "<text>"                                           # gpt-oss through vLLM, with reasoning
 
 Needs `modal setup`. No Hugging Face token: the model is public. The GPU type comes from
 BRIEF_GPU (default H100). Results land on the Modal volume `halo-runs` under /mnt/halo/brief_eval.
@@ -66,10 +72,11 @@ serve_image = (
     .env({"HF_HOME": "/mnt/halo/hf"})
     .add_local_dir(BRIEF, "/opt/brief_eval/brief", ignore=["__pycache__", "*.pyc"])
 )
-# $1 is the model, the rest goes to run_eval.py. The server is launched as Halo's compose file launches it.
+# $1 is the model and $2 a JSON list of run_eval.py argument lists, one eval each on the one server. The server
+# is launched as Halo's compose file launches it.
 SERVE_SCRIPT = f"""
 exec 2>&1
-model=$1; shift
+model=$1
 mkdir -p /mnt/halo/brief_eval
 vllm serve "$model" --served-model-name {SERVED_NAME} --port 8000 --dtype auto --moe-backend triton \\
     --enable-prefix-caching --max-model-len 8192 --gpu-memory-utilization 0.9 > /tmp/vllm.log 2>&1 &
@@ -83,8 +90,11 @@ for _ in $(seq 240); do  # the weights take minutes to load
 done
 if [ $ready = 0 ]; then tail -c 6000 /tmp/vllm.log; exit 1; fi
 grep -E "vLLM API server version|moe|Model Runner" /tmp/vllm.log | head -8
-cd /opt/brief_eval && python3 brief/run_eval.py --model "$model" --backend served --served-model {SERVED_NAME} \\
-    "$@" --out /mnt/halo/brief_eval
+cd /opt/brief_eval && python3 -c '
+import json, subprocess, sys
+shared = ["--model", sys.argv[1], "--served-model", "{SERVED_NAME}", "--out", "/mnt/halo/brief_eval"]
+codes = [subprocess.call(["python3", "brief/run_eval.py", *argv, *shared]) for argv in json.loads(sys.argv[2])]
+sys.exit(max(codes))' "$model" "$2"
 status=$?
 kill $server
 sync /mnt/halo
@@ -140,45 +150,41 @@ def merge_adapter(adapter: str, out: str) -> dict:
 
 
 @app.function(timeout=90 * 60, **common)
-def smoke_train(n_rows: int = 64, eval_limit: int = 24) -> list[dict]:
-    """Tiny LoRA run on generated train-family rows (answer only), then the eval with and without the adapter."""
+def smoke_train(
+    model: str, method: str, config: str, effort: str, analysis: bool, n_rows: int = 64, eval_limit: int = 24
+) -> list[dict]:
+    """Tiny LoRA run on generated train-family rows, then the eval without and with the adapter. ``method`` is
+    Halo's launch name, ``sft`` or ``grpo/offline``, and each config reads its own file: answer-only rows for
+    SFT, and for offline GRPO one group per problem with the right answer at two lengths and two wrong ones.
+    ``analysis`` gives every reply a ``thinking`` part, which gpt-oss's template renders as its analysis channel."""
     sys.path.insert(0, "/workspace")  # the package is importable only inside the container
     from brief.build_sets import TRAIN_SEED_START, build  # noqa: PLC0415
     from brief.tasks import TRAIN_FAMILIES, make_items  # noqa: PLC0415
 
+    def reply(content: str, thinking: str) -> list[dict]:
+        return [{"role": "assistant", "content": content, **({"thinking": thinking} if analysis else {})}]
+
     fixed = {i["hash"] for items in build().values() for i in items}
     rows = make_items(TRAIN_FAMILIES, TRAIN_SEED_START, per_cell=max(1, n_rows // 24), exclude=fixed)
+    sft, grpo = [], []
+    for r in rows:
+        user = [{"role": "user", "content": r["prompt"]}]
+        right, wrong = f"Answer: {r['answer']}", f"Answer: not {r['answer']}"
+        sft.append({"messages": user + reply(right, "Compute.")})
+        completions = [
+            reply(right, "Compute."),
+            reply(right, "Compute step by step, then check the result once more."),
+            reply(wrong, "Compute."),
+            reply(wrong, "Guess."),
+        ]
+        grpo.append({"prompt": user, "completions": completions, "rewards": [1.0, 0.8, 0.0, 0.0]})
     Path("/mnt/halo/data").mkdir(parents=True, exist_ok=True)
-    Path("/mnt/halo/data/smoke_sft.jsonl").write_text(
-        "".join(
-            json.dumps(
-                {
-                    "messages": [
-                        {"role": "user", "content": r["prompt"]},
-                        {"role": "assistant", "content": f"Answer: {r['answer']}"},
-                    ]
-                }
-            )
-            + "\n"
-            for r in rows
-        )
-    )
+    for name, records in (("smoke_sft", sft), ("smoke_grpo", grpo)):
+        Path(f"/mnt/halo/data/{name}.jsonl").write_text("".join(json.dumps(record) + "\n" for record in records))
 
-    out_dir = "/mnt/halo/checkpoints/brief-smoke"
-    steps = [
-        _run(
-            [
-                "halo",
-                "launch",
-                "sft",
-                "brief/configs/smoke-gemma4-26b-a4b-lora.yaml",
-                "-n",
-                "1",
-                f"--output_dir={out_dir}",
-                "--report_to=none",
-            ]
-        )
-    ]
+    out_dir = f"/mnt/halo/checkpoints/{Path(config).stem}"
+    shutil.rmtree(out_dir, ignore_errors=True)  # Halo refuses an output directory that holds an earlier run
+    steps = [_run(["halo", "launch", method, config, "-n", "1", f"--output_dir={out_dir}", "--report_to=none"])]
     volume.commit()
     if steps[-1]["returncode"] != 0:
         return steps
@@ -186,13 +192,15 @@ def smoke_train(n_rows: int = 64, eval_limit: int = 24) -> list[dict]:
     adapter = str(adapters[-1]) if adapters else out_dir
     shared = [
         "--model",
-        MODEL,
+        model,
         "--set",
         "eval_dev",
         "--limit",
         str(eval_limit),
         "--seeds",
         "0",
+        "--effort",
+        effort,
         "--out",
         "/mnt/halo/brief_eval/smoke",
     ]
@@ -246,6 +254,22 @@ def finetune(completions: list[str], config: str, name: str, selection: str, see
                     "--report_to=none",
                 ]
             )
+        )
+    volume.commit()
+    return steps
+
+
+@app.function(timeout=4 * 60 * 60, **common)
+def fit_committed(method: str, config: str, name: str) -> list[dict]:
+    """One Halo run of ``method`` (``sft`` or ``grpo/offline``) on the set the config names, as the repository
+    holds it. The CPU tests run first: they hold the check that a training row renders as the eval's prompt
+    followed by the sampled reply."""
+    out_dir = f"/mnt/halo/checkpoints/{name}"
+    shutil.rmtree(out_dir, ignore_errors=True)  # Halo refuses an output directory that holds an earlier run
+    steps = [_run(["python", "-m", "pytest", "brief/tests", "-q", "-c", "/dev/null", "--rootdir", "/workspace"])]
+    if steps[-1]["returncode"] == 0:
+        steps.append(
+            _run(["halo", "launch", method, config, "-n", "1", f"--output_dir={out_dir}", "--report_to=none"])
         )
     volume.commit()
     return steps
@@ -350,22 +374,49 @@ def served(
     fresh_seed: int = -1,
     per_cell: int = 0,
     limit: int = 0,
+    settings: str = "",
+    system_prompt: str = "",
+    max_new_tokens: int = 0,
+    levels: str = "",
+    families: str = "",
 ) -> None:
-    """``model``: a Hub ID or a full checkpoint on the volume, such as the output of ``merge``."""
-    argv = ["--set", set, "--seeds", *seeds.split(","), "--thinking", "off", "--batch-size", str(requests_in_flight)]
+    """``model``: a Hub ID or a full checkpoint on the volume, such as the output of ``merge``. With no
+    ``settings`` the eval is the chat endpoint's with thinking off. ``settings`` runs one eval per item on the
+    completions endpoint instead, each item a reasoning effort, with ``+sys`` after it to put ``system_prompt``
+    before every problem: ``low+sys,low,medium``."""
+    shared = ["--set", set, "--seeds", *seeds.split(","), "--batch-size", str(requests_in_flight)]
     if fresh_seed >= 0:
-        argv += ["--fresh-seed", str(fresh_seed)]
+        shared += ["--fresh-seed", str(fresh_seed)]
     if per_cell:
-        argv += ["--per-cell", str(per_cell)]
+        shared += ["--per-cell", str(per_cell)]
     if limit:
-        argv += ["--limit", str(limit)]
+        shared += ["--limit", str(limit)]
+    if max_new_tokens:
+        shared += ["--max-new-tokens", str(max_new_tokens)]
+    if levels:
+        shared += ["--levels", *levels.split(",")]
+    if families:
+        shared += ["--families", *families.split(",")]
+    runs = [[*shared, "--backend", "served", "--thinking", "off"]]
+    if settings:
+        runs = [
+            [
+                *shared,
+                "--backend",
+                "served_raw",
+                "--effort",
+                setting.removesuffix("+sys"),
+                *(["--system-prompt", system_prompt] if setting.endswith("+sys") else []),
+            ]
+            for setting in settings.split(",")
+        ]
     sandbox = modal.Sandbox.create(
         "bash",
         "-c",
         SERVE_SCRIPT,
         "serve",
         model,
-        *argv,
+        json.dumps(runs),
         app=app,
         image=serve_image,
         gpu=GPU,
@@ -380,8 +431,14 @@ def served(
 
 
 @app.local_entrypoint()
-def smoke() -> None:
-    _report(smoke_train.remote())
+def smoke(
+    model: str = MODEL,
+    method: str = "sft",
+    config: str = "brief/configs/smoke-gemma4-26b-a4b-lora.yaml",
+    effort: str = "none",
+    analysis: bool = False,
+) -> None:
+    _report(smoke_train.remote(model, method, config, effort, analysis))
 
 
 @app.local_entrypoint()
@@ -396,3 +453,10 @@ def train(
     /mnt/halo/data/<name>_sft.jsonl and copied to the path the config's ``dataset`` names. ``seeds``: the
     sampling seeds to build from, every one when empty."""
     _report(finetune.remote(completions.split(","), config, name, selection, seeds.split(",") if seeds else []))
+
+
+@app.local_entrypoint()
+def fit(config: str, name: str, method: str = "sft") -> None:
+    """Train on the set committed in the repository: ``method`` is ``sft`` or ``grpo/offline``, and the
+    checkpoints go to /mnt/halo/checkpoints/<name> on the volume."""
+    _report(fit_committed.remote(method, config, name))

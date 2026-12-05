@@ -1,0 +1,60 @@
+# Pipeline smoke test, not a result: 20 offline GRPO steps with a LoRA on gpt-oss-20b, one GPU, on a few
+# generated groups. Launch (inside the Halo image):
+#   halo launch grpo/offline brief/configs/smoke-gptoss-20b-grpo.yaml -n 1 --output_dir=<dir> --report_to=none
+# The dataset path is written by brief/modal_app.py::smoke before the launch.
+
+# --- Model ---
+model_name_or_path: openai/gpt-oss-20b
+moe_balancing: none
+
+# --- Attention: live, frozen sinks, as in the SFT smoke config ---
+reset_sinks: false
+attn_implementation: eager
+
+# --- Dataset: one row per problem with prompt, completions and rewards ---
+dataset:
+- /mnt/halo/data/smoke_grpo.jsonl
+
+# --- LoRA: attention only, so the save is a plain PEFT adapter ---
+use_peft: true
+lora_r: 16
+lora_alpha: 32
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+
+# --- Offline GRPO ---
+advantage_method: quantile_norm
+loss_type: dapo
+kl_beta: 0.0
+initial_min_log_prob: -0.5
+max_prompt_length: 1024
+max_completion_length: 1024
+use_chunked_grpo_logprobs: true
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+max_steps: 20
+learning_rate: 1.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 2
+seed: 0
+
+# --- Checkpointing ---
+save_strategy: steps
+save_steps: 20
+save_total_limit: 1
+save_only_model: true
+eval_strategy: "no"
+generate_eval_examples: false
+output_dir: checkpoints/brief-smoke-gptoss-grpo
+
+# --- Logging ---
+logging_steps: 1
+report_to: none
+remove_unused_columns: false
+dataloader_num_workers: 2

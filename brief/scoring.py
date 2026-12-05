@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import statistics
 
@@ -50,7 +51,7 @@ def extract_answer(text: str) -> str | None:
     lines = found[-1].strip().splitlines() if found else []
     if not lines:
         return None
-    value = lines[0]
+    value = re.sub(r"\\[()\[\]]", "", lines[0])  # LaTeX math delimiters around the value, as gpt-oss writes them
     return value.strip().strip("*`'\"$ ").rstrip(".").strip("*`'\"$ ")
 
 
@@ -75,6 +76,16 @@ def is_correct(predicted: str | None, gold: str, answer_type: str) -> bool:
         return pred[:10] == gold
     # "str": a name, a weekday or a digit string in another base
     return re.sub(r"[^a-z0-9]", "", pred.lower()) == re.sub(r"[^a-z0-9]", "", gold.lower())
+
+
+def budget_reward(correct: bool, completion_tokens: int) -> float:
+    """What one reply adds to ``budget_avg_acc``, with the steps between budgets smoothed: 1 for a correct reply
+    of at most the smallest budget, then down by one budget's share for each doubling of its length, and 0 for
+    a wrong one. At a budget's own length it equals the share of budgets the reply fits."""
+    if not correct:
+        return 0.0
+    doublings_left = math.log2(2 * BUDGETS[-1]) - math.log2(max(completion_tokens, 1))
+    return min(1.0, max(0.0, doublings_left / len(BUDGETS)))
 
 
 def summarize(records: list[dict]) -> dict:

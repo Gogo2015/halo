@@ -1,0 +1,63 @@
+# Pipeline smoke test, not a result: 20 LoRA steps on gpt-oss-20b, one GPU, on a few generated rows.
+# It exists to prove that train -> adapter -> eval runs end to end before any real run.
+# Launch (inside the Halo image): halo launch sft brief/configs/smoke-gptoss-20b-lora.yaml -n 1
+#   --output_dir=<dir> --report_to=none
+# The dataset path is written by brief/modal_app.py::smoke before the launch.
+
+# --- Model ---
+model_name_or_path: openai/gpt-oss-20b
+moe_balancing: none
+
+# --- Attention ---
+# The eval loads the adapter on the hub model, whose attention sinks are live, so the run keeps them live
+# and frozen. On an H100 only eager and flex_attention carry a sink.
+reset_sinks: false
+attn_implementation: eager
+
+# --- Dataset ---
+dataset:
+- /mnt/halo/data/smoke_sft.jsonl
+conversation_field: messages
+
+# --- LoRA: attention only, so the save is a plain PEFT adapter ---
+use_peft: true
+lora_r: 16
+lora_alpha: 32
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+
+# --- Training ---
+packing: false   # refused on eager attention for this family
+max_length: 1024
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 4
+max_steps: 20
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 2
+seed: 0
+
+# --- Checkpointing ---
+save_strategy: steps
+save_steps: 20
+save_total_limit: 1
+save_only_model: true
+eval_strategy: "no"
+output_dir: checkpoints/brief-smoke-gptoss
+
+# --- Logging ---
+logging_steps: 1
+report_to: none
+remove_unused_columns: false
+dataloader_num_workers: 2
+
+# --- Chat template ---
+# The model's own template. From this marker a row trains what the model writes after the generation prompt:
+# the analysis channel, the final channel and the end token. Halo 1.3.0 trains a span only up to a turn
+# terminator, and the analysis channel closes with <|end|>, which is none: named as the eos token it is one,
+# so both channels train. Without this line a row trains its final channel alone.
+assistant_message_template: "<|start|>assistant"
+eos_token: "<|end|>"

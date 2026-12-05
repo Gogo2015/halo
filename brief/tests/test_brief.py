@@ -20,10 +20,13 @@ from brief import tasks  # noqa: E402
 from brief.build_sets import build  # noqa: E402
 from brief.build_train import (  # noqa: E402
     completion_files,
+    harmony_analysis,
     require_train_only,
     select_reliable,
     select_shortest,
+    to_groups,
     to_row,
+    with_analysis,
 )
 from brief.compare import item_scores, paired_difference, reply_scores  # noqa: E402
 from brief.regress import (  # noqa: E402
@@ -35,9 +38,10 @@ from brief.regress import (  # noqa: E402
     passes,
     tool_items,
 )
-from brief.run_eval import FINAL_HEADER, SAMPLING, ServedBackend, load_items  # noqa: E402
+from brief.run_eval import FINAL_HEADER, SAMPLING, RawServedBackend, ServedBackend, load_items  # noqa: E402
 from brief.scoring import (  # noqa: E402
     BUDGETS,
+    budget_reward,
     extract_answer,
     is_correct,
     split_at_final_channel,
@@ -113,6 +117,8 @@ def test_scoring_variants():
     assert is_correct(extract_answer("Answer: -7"), "-7", "int")
     assert is_correct(extract_answer("Answer: (3,-2)"), "(3, -2)", "coord")
     assert not is_correct(extract_answer("Answer: (3, 2)"), "(3, -2)", "coord")
+    assert is_correct(extract_answer("Answer: \\((-9, 3)\\)"), "(-9, 3)", "coord")
+    assert is_correct(extract_answer("Answer: \\(42\\)"), "42", "int")
     assert is_correct(extract_answer("Answer: 7:05"), "07:05", "time")
     assert is_correct(extract_answer("Answer: `2027-03-09`"), "2027-03-09", "date")
     assert is_correct(extract_answer("Answer: tuesday."), "Tuesday", "str")
@@ -471,3 +477,133 @@ def test_served_backend_sends_the_eval_sampling_and_leaves_the_end_token_out_of_
     for body in seen:
         assert body["chat_template_kwargs"] == {"enable_thinking": False} and body["max_tokens"] == 50
         assert all(body[key] == SAMPLING[key] for key in ("temperature", "top_p", "top_k"))
+
+
+def test_raw_served_backend_sends_token_ids_and_splits_the_reply_as_the_transformers_backend_does():
+    seen = []
+    eos, header = 9, [7, 8]
+    replies = {
+        1: ([4, 4, 4, *header, 5, 5, eos], "stop"),  # reasoning, the final channel, the end token
+        2: ([4, 4, *header, 5], "stop"),  # the server left the end token out
+        3: ([4, 4, 4, 4], "length"),  # cut inside the reasoning
+    }
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            seen.append(body)
+            token_ids, finish = replies[body["prompt"][0]]
+            payload = json.dumps({"choices": [{"token_ids": token_ids, "finish_reason": finish}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *args):
+            pass
+
+    class Tokenizer:
+        def encode(self, text, add_special_tokens):
+            return [int(text)]
+
+        def decode(self, ids, skip_special_tokens):
+            return " ".join(map(str, ids))
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        backend = object.__new__(RawServedBackend)  # its constructor loads the model's tokenizer
+        backend.args = argparse.Namespace(
+            base_url=f"http://127.0.0.1:{server.server_port}/v1", batch_size=2, served_model="m"
+        )
+        backend.tok, backend.eos_ids, backend.final_header = Tokenizer(), {eos}, header
+        backend.render = lambda item: item["prompt"]
+        out = backend.generate([{"prompt": "1"}, {"prompt": "2"}, {"prompt": "3"}], seed=3, max_new_tokens=50)
+    finally:
+        server.shutdown()
+    assert [(o["text"], o["thinking_tokens"], o["completion_tokens"], o["truncated"]) for o in out] == [
+        ("5 5", 5, 7, False),
+        ("5", 4, 5, False),
+        ("", 4, 4, True),
+    ]
+    assert len({body["seed"] for body in seen}) == 3
+    for body in seen:
+        assert body["stop_token_ids"] == [eos] and body["return_token_ids"] is True and body["max_tokens"] == 50
+        assert all(body[key] == SAMPLING[key] for key in ("temperature", "top_p", "top_k"))
+
+
+def test_budget_reward_is_the_metric_at_each_budget_and_falls_between_them():
+    for budget in BUDGETS:
+        fits = sum(budget <= b for b in BUDGETS) / len(BUDGETS)
+        assert budget_reward(True, budget) == pytest.approx(fits)
+    assert budget_reward(True, 20) == 1.0 and budget_reward(True, 5000) == 0.0
+    assert budget_reward(False, 20) == 0.0
+    lengths = [64, 90, 128, 300, 2048, 4096]
+    assert [budget_reward(True, n) for n in lengths] == sorted((budget_reward(True, n) for n in lengths), reverse=True)
+    assert budget_reward(True, 64) > budget_reward(True, 90) > budget_reward(True, 128)
+
+
+def _harmony_sample(item_id, tokens, correct, analysis="2+2=4", shape=None, truncated=False):
+    usual = f"<|channel|>analysis<|message|>{analysis}<|end|><|start|>assistant" + FINAL_HEADER
+    return {
+        **_sample(item_id, tokens, correct),
+        "text": "Answer: 4",
+        "reasoning": usual if shape is None else shape,
+        "truncated": truncated,
+    }
+
+
+def test_gpt_oss_replies_keep_their_analysis_and_another_shape_counts_as_wrong():
+    assert harmony_analysis("<|channel|>analysis<|message|>a\nb<|end|><|start|>assistant" + FINAL_HEADER) == "a\nb"
+    tool_call = "<|channel|>commentary to=functions.run<|message|>{}"
+    two_messages = "<|channel|>analysis<|message|>a<|end|><|start|>assistant<|channel|>analysis<|message|>b"
+    for shape in (
+        tool_call,
+        "<|channel|>analysis<|message|>cut here",
+        two_messages + "<|end|><|start|>assistant" + FINAL_HEADER,
+    ):
+        assert harmony_analysis(shape) is None
+    records = with_analysis([_harmony_sample("a", 40, True), _harmony_sample("a", 30, True, shape=tool_call)])
+    assert [(r["correct"], r["off_format"]) for r in records] == [(True, False), (False, True)]
+    row = to_row(select_shortest(records)["a"])
+    assert row["messages"][1] == {"role": "assistant", "content": "Answer: 4", "thinking": "2+2=4"}
+    plain = [{**_sample("a", 40, True), "reasoning": ""}]
+    assert with_analysis(plain) == plain and to_row(plain[0])["messages"][1] == {
+        "role": "assistant",
+        "content": "reply 40",
+    }
+
+
+def test_grpo_groups_hold_each_finished_reply_with_its_reward():
+    records = with_analysis(
+        [
+            _harmony_sample("a", 64, True),
+            _harmony_sample("a", 128, True, analysis="longer"),
+            _harmony_sample("a", 90, False),
+            _harmony_sample("a", 2049, False, shape="<|channel|>analysis<|message|>cut", truncated=True),
+            _harmony_sample("a", 1500, True),
+            _harmony_sample("same", 64, True),
+            _harmony_sample("same", 60, True),
+            _harmony_sample("one", 64, True),
+        ]
+    )
+    (group,) = to_groups(records, max_tokens=1024)
+    assert group["prompt"] == [{"role": "user", "content": "p"}]
+    assert group["rewards"] == [1.0, pytest.approx(5 / 6), 0.0]
+    assert [turns[0]["thinking"] for turns in group["completions"]] == ["2+2=4", "longer", "2+2=4"]
+    assert all(list(turn) == ["role", "content", "thinking"] for turns in group["completions"] for turn in turns)
+    assert len(to_groups(records, max_tokens=None)[0]["rewards"]) == 4
+
+
+def test_gpt_oss_training_row_renders_as_the_eval_prompt_plus_the_sampled_reply():
+    transformers = pytest.importorskip("transformers")
+    try:
+        tok = transformers.AutoTokenizer.from_pretrained("openai/gpt-oss-20b")
+    except OSError:
+        pytest.skip("the gpt-oss tokenizer is not reachable")
+    record = {**_harmony_sample("a", 40, True, analysis="2+2=4\nso 4"), "prompt": "What is 2+2?"}
+    row = to_row(with_analysis([record])[0])
+    prompt = tok.apply_chat_template(row["messages"][:1], tokenize=False, add_generation_prompt=True)
+    assert prompt.endswith("<|start|>assistant")
+    sampled = record["reasoning"] + record["text"] + "<|return|>"
+    assert tok.apply_chat_template(row["messages"], tokenize=False) == prompt + sampled
