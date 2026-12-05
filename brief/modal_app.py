@@ -260,16 +260,28 @@ def finetune(completions: list[str], config: str, name: str, selection: str, see
 
 
 @app.function(timeout=4 * 60 * 60, **common)
-def fit_committed(method: str, config: str, name: str) -> list[dict]:
+def fit_committed(method: str, config: str, name: str, overrides: list[str]) -> list[dict]:
     """One Halo run of ``method`` (``sft`` or ``grpo/offline``) on the set the config names, as the repository
     holds it. The CPU tests run first: they hold the check that a training row renders as the eval's prompt
-    followed by the sampled reply."""
+    followed by the sampled reply. ``overrides``: ``key=value`` settings that replace the config's."""
     out_dir = f"/mnt/halo/checkpoints/{name}"
     shutil.rmtree(out_dir, ignore_errors=True)  # Halo refuses an output directory that holds an earlier run
     steps = [_run(["python", "-m", "pytest", "brief/tests", "-q", "-c", "/dev/null", "--rootdir", "/workspace"])]
     if steps[-1]["returncode"] == 0:
         steps.append(
-            _run(["halo", "launch", method, config, "-n", "1", f"--output_dir={out_dir}", "--report_to=none"])
+            _run(
+                [
+                    "halo",
+                    "launch",
+                    method,
+                    config,
+                    "-n",
+                    "1",
+                    f"--output_dir={out_dir}",
+                    "--report_to=none",
+                    *(f"--{setting}" for setting in overrides),
+                ]
+            )
         )
     volume.commit()
     return steps
@@ -484,7 +496,8 @@ def train(
 
 
 @app.local_entrypoint()
-def fit(config: str, name: str, method: str = "sft") -> None:
+def fit(config: str, name: str, method: str = "sft", overrides: str = "") -> None:
     """Train on the set committed in the repository: ``method`` is ``sft`` or ``grpo/offline``, and the
-    checkpoints go to /mnt/halo/checkpoints/<name> on the volume."""
-    _report(fit_committed.remote(method, config, name))
+    checkpoints go to /mnt/halo/checkpoints/<name> on the volume. ``overrides``: comma-separated ``key=value``
+    settings that replace the config's, for a trial run."""
+    _report(fit_committed.remote(method, config, name, overrides.split(",") if overrides else []))

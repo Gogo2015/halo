@@ -2,14 +2,15 @@
 offline GRPO every sampled reply of a problem with its reward.
 
     python brief/build_train.py --completions <dir> [<dir> ...] --out <file.jsonl> [--selection reliable]
-                                [--seeds 0 1] [--grpo-out <file.jsonl>] [--max-tokens 1024]
+                                [--seeds 0 1] [--grpo-out <file.jsonl>] [--max-tokens 1024] [--answer-only]
 
 Each ``<dir>`` is one output directory of brief/run_eval.py run on fresh train-family items, with one
 ``completions_seed*.jsonl`` per sampling seed. A directory holds the samples of one system prompt, and is the
 ``source`` of its records. A row of the SFT set is the problem as the user turn and the
 chosen reply as the assistant turn, with no system prompt: the tuned model should be short without being asked.
 A gpt-oss reply keeps its reasoning as the turn's ``thinking``, which the model's template writes as the
-analysis channel. A row of the GRPO set is one problem: ``prompt``, the ``completions`` sampled for it and their
+analysis channel. With ``--answer-only`` its final channel keeps only the answer line where the analysis
+already holds that answer. A row of the GRPO set is one problem: ``prompt``, the ``completions`` sampled for it and their
 ``rewards`` (``budget_reward`` in brief/scoring.py). Statistics go to ``<file>.stats.json``.
 """
 
@@ -57,6 +58,26 @@ def with_analysis(records: list[dict]) -> list[dict]:
         out.append(
             {**record, "analysis": analysis, "off_format": off_format, "correct": record["correct"] and not off_format}
         )
+    return out
+
+
+_ANSWER_LINE = re.compile(r"^.*answer\s*:.*$", re.IGNORECASE | re.MULTILINE)
+
+
+def with_answer_only(records: list[dict], count_tokens) -> list[dict]:
+    """gpt-oss records whose final channel keeps only its last answer line. A record changes only where its
+    analysis already holds the answer the line gives: there the lines above it repeat working the analysis did.
+    Its ``completion_tokens`` becomes the reasoning plus that line, counted by ``count_tokens``."""
+    out = []
+    for record in records:
+        lines = _ANSWER_LINE.findall(record["text"])
+        line = lines[-1].strip() if lines else None
+        repeats = line and record.get("analysis") and record["predicted"] and record["predicted"] in record["analysis"]
+        if repeats and line != record["text"]:
+            tokens = record["thinking_tokens"] + count_tokens(line)
+            out.append({**record, "text": line, "completion_tokens": tokens, "final_trimmed": True})
+        else:
+            out.append(record)
     return out
 
 
@@ -149,6 +170,7 @@ def stats(records: list[dict], chosen: dict[str, dict]) -> dict:
             "samples": len(rows),
             "samples_correct": len(correct),
             "samples_off_format": sum(bool(r.get("off_format")) for r in rows),
+            "samples_with_final_trimmed": sum(bool(r.get("final_trimmed")) for r in rows),
             "mean_tokens_correct_samples": statistics.fmean(correct) if correct else None,
             "mean_tokens_chosen": statistics.fmean(r["completion_tokens"] for r in picked) if picked else None,
             "max_tokens_chosen": max((r["completion_tokens"] for r in picked), default=None),
@@ -191,6 +213,14 @@ def main() -> None:
         default=None,
         help="leave a reply longer than this out of both sets. No limit when omitted",
     )
+    ap.add_argument(
+        "--tokenizer", default="openai/gpt-oss-20b", help="Hub ID of the tokenizer --answer-only counts with"
+    )
+    ap.add_argument(
+        "--answer-only",
+        action="store_true",
+        help="gpt-oss: keep only the answer line of a final channel whose analysis already holds the answer",
+    )
     args = ap.parse_args()
 
     files = completion_files(args.completions, args.seeds)
@@ -200,6 +230,11 @@ def main() -> None:
     fixed = {json.loads(line)["hash"] for p in (HERE / "data").glob("*.jsonl") for line in p.open(encoding="utf-8")}
     require_train_only(records, fixed)
     records = with_analysis(records)
+    if args.answer_only:
+        from tokenizers import Tokenizer  # noqa: PLC0415 - only this option needs the tokenizer
+
+        tokenizer = Tokenizer.from_pretrained(args.tokenizer)
+        records = with_answer_only(records, lambda text: len(tokenizer.encode(text, add_special_tokens=False).ids))
 
     def write(path: str, rows: list[dict]) -> None:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -216,6 +251,7 @@ def main() -> None:
         "selection": args.selection,
         "seeds": args.seeds,
         "max_tokens": args.max_tokens,
+        "answer_only": args.answer_only,
         **stats(records, chosen),
     }
     if args.grpo_out:

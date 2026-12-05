@@ -27,6 +27,7 @@ from brief.build_train import (  # noqa: E402
     to_groups,
     to_row,
     with_analysis,
+    with_answer_only,
 )
 from brief.compare import item_scores, paired_difference, reply_scores  # noqa: E402
 from brief.regress import (  # noqa: E402
@@ -636,3 +637,19 @@ def test_regression_reads_a_gpt_oss_tool_call_from_the_commentary_channel():
     assert passes(item, "", call.replace("Oslo", "Bergen")) is False
     assert passes(item, "", call.replace("get_weather", "set_timer")) is False
     assert passes(item, "", thought + "<|channel|>final<|message|>It is sunny in Oslo, about 12 celsius.") is False
+
+
+def test_answer_only_drops_working_the_analysis_already_did():
+    def sample(text, analysis, predicted):
+        record = _harmony_sample("a", 40, True, analysis=analysis)
+        return {**record, "text": text, "predicted": predicted, "thinking_tokens": 30}
+
+    repeated = sample("3 per minute\n70 minutes\n\nAnswer: 210", "18/6=3, 3*70=210", "210")
+    worked_in_final = sample("3*70=210\n\nAnswer: 210", "Compute.", "210")
+    bare = sample("Answer: 210", "3*70=210", "210")
+    out = with_answer_only(with_analysis([repeated, worked_in_final, bare]), lambda text: len(text.split()))
+    assert [(r["text"], r["completion_tokens"], r.get("final_trimmed", False)) for r in out] == [
+        ("Answer: 210", 32, True),
+        ("3*70=210\n\nAnswer: 210", 40, False),
+        ("Answer: 210", 40, False),
+    ]
