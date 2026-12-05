@@ -1,99 +1,25 @@
-# brief
+# brief, gpt-oss
 
-Halo Competition, track `ft-gemma`. Model: `google/gemma-4-26B-A4B-it`.
+Halo Competition, track `ft-gpt-oss`. Model: `openai/gpt-oss-20b`.
 
-Goal: the same answers in fewer generated tokens. A local model that reasons for 2,000 tokens on a problem that
-needs 200 is slow for no gain. The tuned model should keep the base model's accuracy on multi-step problems and
-spend fewer completion tokens, reasoning included.
+Goal: the same answers in fewer generated tokens. gpt-oss always reasons before it answers, and at its default
+effort it writes about 600 tokens on a problem it can solve in 200. The tuned model should keep the base
+model's accuracy on multi-step problems and write fewer completion tokens, reasoning included, with no system
+prompt and no effort setting from the caller.
 
-Status, 2026-12-04: data v2 is the candidate. On `eval_test` (480 items, three seeds, no system prompt) it
-scores 0.726, against 0.434 for the base model, 0.615 for the base model under a "be brief" system prompt and
-0.696 under a terse one. It writes 175 tokens a reply against 524. It is correct on 0.968 of the items and the
-unprompted base model on 0.992. That gap is clear of the noise, and 432 other fresh items show the same one.
-Through vLLM the merged model scores 0.731 against 0.434. On 500 GSM8K and 500 MMLU questions its pass rate is
-inside the noise of the base model's, with a third and a quarter fewer tokens. A regression check on format
-instructions and tool calls shows no drop. Data v1 scores the same as v2 on the headline and is less accurate,
-and data v3 scored below v2.
+Status, 2026-12-05: the candidate is SFT on data v3 at epoch 2. On `eval_test` (480 items, three seeds, default
+effort, no system prompt, transformers) it scores 0.702 against 0.438 for the base model. It writes 217 tokens
+a reply against 584 and is correct on 0.924 of the items against 0.951. Through vLLM the same pair scores 0.710
+and 0.426, with accuracy 0.935 and 0.941, and the best the base model does with a setting and a prompt is
+0.649. Offline GRPO on the same replies scores 0.733 through vLLM with accuracy 0.899: shorter, and less
+accurate than SFT by 3.6 points. On 200 GSM8K and 200 MMLU questions the tuned model passes as often as the
+base model on the replies that finish, in 31% to 42% of the tokens. A clean clone retrains the adapter to the
+same bytes.
 
-The sets the configs train on are in `train/`, the eval sets in `data/`, and a summary of every run in
-`results/`. The writeup is `competition/space/index.html`.
-
-## Smoke test, 2026-12-03
-
-`modal run brief/modal_app.py::smoke`: 20 LoRA steps on 64 answer-only rows, one H100, 31 seconds of training,
-loss 9.73 to 1.14. Halo accepted the config, single-GPU LoRA on the 26B model fits, the adapter saved and
-loaded, and the eval ran with it. It proves the path, not a result.
-
-The adapter did not visibly change the eval: 24 items with thinking off, 24 of 24 correct at a mean of 459
-tokens, against 500 for the base model on the same items. One cause is known. A training row renders the reply
-right after `<|turn>model`, while the thinking-off eval prompt adds an empty, closed thought channel there. The
-real training data has to render the reply the way the eval prompts it.
-
-## Base model on eval_dev
-
-144 items, seeds 0 1 2, one H100 on Modal, Halo 1.3.0 image, batch 72, cap 2,049 tokens, temperature 1.0,
-top_p 0.95, top_k 64. Mean and sample standard deviation over the 3 seeds. Summaries are in
-`results/eval_dev/`, completions on the Modal volume `halo-runs` under `brief_eval/`.
-
-| Setting | budget_avg_acc | correct within 2,048 | cut at the cap | mean completion tokens |
-|---|---|---|---|---|
-| thinking off | 0.440 (0.005) | 0.998 (0.004) | 0.000 | 522 |
-| thinking on, `Reasoning effort: low` | 0.163 (0.010) | 0.630 (0.024) | 0.370 | 1,475 |
-| thinking on | 0.055 (0.004) | 0.275 (0.028) | 0.725 | 1,867 |
-
-- Token means for the two thinking rows are held down by the cap.
-- Every completion that finished with thinking on was correct (119 of 119, and 272 of 272 at low effort). Every
-  miss there is reasoning that ran into the cap.
-- With thinking off, 431 of 432 are correct. The eval families have no accuracy headroom for this model. The
-  only room is length: 5% of answers fit in 256 tokens and 63% in 512.
-
-```bash
-modal run brief/modal_app.py::baseline --set eval_dev --thinking off --batch-size 72
-modal run brief/modal_app.py::baseline --set eval_dev --thinking on --effort low --batch-size 72
-modal run brief/modal_app.py::baseline --set eval_dev --thinking on --batch-size 72
-```
-
-## Prompt and difficulty probe, 2026-12-03
-
-Thinking off throughout, same sampling and cap as above.
-
-A system prompt on `eval_dev`, 144 items, seeds 0 1 2, mean and sample standard deviation:
-
-| System prompt | budget_avg_acc | correct within 2,048 | mean completion tokens |
-|---|---|---|---|
-| none | 0.440 (0.005) | 0.998 (0.004) | 522 |
-| `Be brief. Show only the working you need to get the answer right.` | 0.612 (0.006) | 0.998 (0.004) | 268 |
-| ``Reply with the final `Answer: <value>` line and nothing else.`` | 0.448 (0.005) | 0.998 (0.004) | 500 |
-
-- The "be brief" line halves the length at no cost in accuracy: 61% of answers fit in 256 tokens, against 5%.
-  This is the bar a tuned model has to beat.
-- The model ignores the answer-only line and writes the full working anyway. So the accuracy of a bare answer
-  is not measured yet.
-
-Longer items than the fixed sets hold, fresh seed 555, no system prompt, one sampling seed:
-
-| Items | Correct | Cut at the cap | Mean completion tokens |
-|---|---|---|---|
-| 5 chain families at 6, 9 and 12 steps, 4 per cell, 60 items | 55 of 60 | 0 | 727 |
-| `logic_order` with 8 and 9 people, 6 per cell, 12 items | 10 of 12 | 2 | 1,524 |
-
-- All 5 wrong answers are `schedule` at 9 and 12 steps (3 of 8 correct there). They are slips in long sums of
-  minutes. The other four chain families are 48 of 48.
-- Both `logic_order` misses are 9-person items cut at the cap. Every finished one is correct.
-- 4 or 6 items per cell and one seed: enough to see where accuracy starts to fall, not to size it.
-
-```bash
-modal run brief/modal_app.py::baseline --set eval_dev --thinking off --batch-size 72 \
-    --system-prompt 'Be brief. Show only the working you need to get the answer right.'
-modal run brief/modal_app.py::baseline --set eval_dev --thinking off --batch-size 72 \
-    --system-prompt 'Reply with the final `Answer: <value>` line and nothing else.'
-modal run brief/modal_app.py::baseline --set eval_dev --thinking off --batch-size 60 --seeds 0 --fresh-seed 555 \
-    --per-cell 4 --levels 6,9,12 --families schedule,grid_walk,ledger,seq_next,unit_rate
-modal run brief/modal_app.py::baseline --set eval_dev --thinking off --batch-size 12 --seeds 0 --fresh-seed 555 \
-    --per-cell 6 --levels 5,6 --families logic_order
-```
-
-Summaries are in `results/eval_dev/` and `results/fresh555/`.
+The eval, its problem generators and the tools here are the ones of my `ft-gemma` entry (branch `work`), and
+that entry's configs, training sets and results are still in this folder. Everything named `gptoss-*` or
+`gpt-oss-20b-*` belongs to this entry: configs in `configs/`, the sets the configs train on in `train/`, a
+summary of every run in `results/`. The writeup is `competition/space/index.html`.
 
 ## The eval
 
@@ -101,528 +27,455 @@ Summaries are in `results/eval_dev/` and `results/fresh555/`.
 - Six families are for training (`TRAIN_FAMILIES`), six for the eval (`EVAL_FAMILIES`). They do not overlap, so
   the headline set tests problem types the model was never trained on.
 - Scoring is exact match on the last `Answer:` line. No judge model, no API, standard library only.
-- A completion counts toward `acc_at[B]` if it is correct and took at most B tokens, reasoning included.
-  The headline is `budget_avg_acc`: the mean of `acc_at[B]` over B = 64, 128, 256, 512, 1024, 2048.
-- Generation stops at 2,049 tokens, one past the largest budget, since no metric reads a longer completion.
-  A completion cut there is wrong, and reasoning that never closed is not read for an answer. So `accuracy`
-  equals `acc_at[2048]`. `--max-new-tokens` raises the cap to see what the model does with more room.
+- A completion counts toward `acc_at[B]` if it is correct and took at most B tokens. For gpt-oss the count is
+  every token after the generation prompt: the analysis channel (its reasoning), the final channel and the
+  markers between them. The headline is `budget_avg_acc`: the mean of `acc_at[B]` over B = 64, 128, 256, 512,
+  1024, 2048.
+- The answer is read from the final channel only. A reply with no final channel (a tool call, a commentary
+  channel, reasoning that never closed) is wrong.
+- Generation stops at 2,049 tokens, one past the largest budget. A completion cut there is wrong, so
+  `accuracy` equals `acc_at[2048]`.
 - Fixed sets in `data/`: `eval_dev` (144, for choosing settings), `eval_test` (480, headline),
-  `infamily_test` (240, train families at unseen seeds).
-- Fresh items of the same kind: `--fresh-seed <n>`. With it, `--levels` and `--families` pick longer items or a subset.
-- `--system-prompt` adds a system turn to every item.
+  `infamily_test` (240, train families at unseen seeds). `--fresh-seed <n>` generates other items of the same
+  kind.
+- Sampling: temperature 1.0, top_p 0.95, top_k 64.
+- Reasoning effort is a line of the system message that gpt-oss's chat template writes. With no `--effort` the
+  template writes its default, `Reasoning: medium`. `--effort low` and `--effort high` set the others.
+
+Two backends give the same score within the noise (0.644 and 0.651 for one adapter on `eval_dev`):
+
+- `--backend hf`, the default: transformers `generate`, the adapter loaded through PEFT. The judged numbers come
+  from it. A batch waits for its longest row, so a seed of `eval_test` takes 30 to 57 minutes on one H100.
+- `--backend served_raw`: Halo's vLLM image (`public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0`), completions
+  endpoint on token ids, with the same prompt and the same stop tokens. A seed of `eval_dev` takes about 15
+  seconds. Sampling and
+  every dev score below went through it. `modal_app.py::served` starts the server and runs it.
 
 ```bash
-python brief/build_sets.py                                           # rebuild data/, byte-identical
-python brief/run_eval.py --model google/gemma-4-26B-A4B-it           # base model, eval_test, seeds 0 1 2
-python brief/run_eval.py --model google/gemma-4-26B-A4B-it --adapter <adapter>
-python brief/run_eval.py --model google/gemma-4-26B-A4B-it --fresh-seed 777
-python -m pytest brief/tests -q                                      # CPU tests
+python brief/run_eval.py --model openai/gpt-oss-20b --batch-size 120                     # base model, eval_test
+python brief/run_eval.py --model openai/gpt-oss-20b --batch-size 120 --adapter <adapter> # tuned model
+python -m pytest brief/tests -q                                                          # CPU tests
 ```
 
-The base model is scored five ways: thinking on, thinking on with Halo's `Reasoning effort: low` line,
-thinking off, and thinking off under two system prompts that ask for a short reply. The baseline in the
-manifest is thinking off with no system prompt, which is what the eval command gives for the base model and
-the best of the three settings that need no prompt. The two prompted scores are listed beside it. A tuned
-model has to beat a prompt change, not only the default.
+"Terse" below is the system prompt "Use as few tokens as you can. Write only the calculations you need, with no
+explanation, then the answer line." Numbers in brackets are the sample standard deviation over the sampling
+seeds.
 
-The judged command, inside the Halo image, from the root of the checkout:
+## Probe, 2026-12-04
 
-```bash
-python brief/run_eval.py --model google/gemma-4-26B-A4B-it --thinking off --batch-size 72        # base model
-python brief/run_eval.py --model google/gemma-4-26B-A4B-it --thinking off --batch-size 72 \
-    --adapter <adapter: a Hub ID or a directory>                                                 # tuned model
-```
+Is there anything to gain? 48 evenly spaced `eval_dev` items, sampling seed 0, transformers path, one H100.
 
-It scores `eval_test` on seeds 0 1 2 and writes completions and `summary.json` under `/tmp/brief_eval`. On one
-H100 a seed takes about 27 minutes for the base model and 20 for the tuned one.
-
-## On Modal
-
-`modal_app.py` runs each step in Halo's public image on one H100, with results on the volume `halo-runs`:
-
-```bash
-modal run brief/modal_app.py::baseline      # the eval: base model on eval_dev, 3 seeds. --adapter for a tuned one
-modal run brief/modal_app.py::smoke         # 20 LoRA steps, then the eval with the adapter
-modal run brief/modal_app.py::train         # build a training set from sampled replies, then Halo SFT
-modal run brief/modal_app.py::regress       # GSM8K, MMLU, format instructions and tool calls
-modal run brief/modal_app.py::merge         # fold an adapter into the base weights
-modal run brief/modal_app.py::served        # the eval through Halo's vLLM image
-```
-
-Training needs no Modal. Inside the Halo image, from the root of the checkout:
-
-```bash
-halo launch sft brief/configs/v2-gemma4-26b-a4b-lora.yaml -n 1 --output_dir=/tmp/brief-v2 --report_to=none
-```
-
-## Method, data v1
-
-Shortest-correct self-distillation.
-
-1. Sample the base model on fresh train-family problems with thinking off, several sampling seeds, under a
-   system prompt that asks for a short reply. `run_eval.py` does this and marks each reply right or wrong.
-2. `build_train.py` keeps, per problem, the correct reply with the fewest tokens. With `--selection reliable`
-   (data v2) a prompt's replies to a problem count only when every sample from that prompt is correct, and a
-   problem no prompt got right every time is left out. It refuses eval families and any prompt of a fixed set. A row has no system prompt: the tuned model should be short without being asked.
-3. Halo SFT trains a LoRA on those rows (`configs/v1-gemma4-26b-a4b-lora.yaml`).
-
-Training rows go through `templates/gemma4-thinking-off-sft.jinja`, not the hub template. The hub template opens
-a thinking-off reply with an empty thought channel in the generation prompt and leaves it out of an assistant
-turn in history, so a row trained through it would not continue the prompt the eval uses. A CPU test checks
-that a row renders as that prompt followed by the reply.
-
-## Data v1 result, 2026-12-03
-
-`eval_dev`, 144 items, thinking off, seeds 0 1 2, mean and sample standard deviation over the seeds. One H100,
-Halo 1.3.0 image, batch 72, cap 2,049 tokens. "Terse" is the system prompt "Use as few tokens as you can. Write
-only the calculations you need, with no explanation, then the answer line."
-
-| Model | System prompt | budget_avg_acc | correct within 2,048 | mean tokens |
-|---|---|---|---|---|
-| base | none | 0.440 (0.005) | 0.998 (0.004) | 522 |
-| base | "Be brief. ..." | 0.612 (0.006) | 0.998 (0.004) | 268 |
-| base | terse | 0.694 (0.012) | 0.933 (0.004) | 177 |
-| data v1, checkpoint-126 | none | 0.699 (0.008) | 0.905 (0.015) | 154 |
-
-The tuned model is short without being asked, on six families it never trained on. It does not beat the terse
-prompt: the two headline numbers are within one standard deviation. Both pay for their length with accuracy,
-the tuned model a little more. Its misses are in `grid_walk` (21 of 72 replies), `ledger` (10), `schedule` (6)
-and `logic_order` (4). The ones read so far are long sums written as one line and robot walks with steps
-skipped or folded together. The bar for a tuned model is now 0.694, and the 0.998 accuracy of the unprompted base model is
-the second number to hold.
-
-Sampling, 720 fresh train-family problems (30 per family and level), cap 600 tokens, two sampling seeds per
-prompt:
-
-| System prompt | samples correct | cut at the cap | mean tokens of a correct reply |
+| Setting | budget_avg_acc | correct within 2,048 | mean completion tokens |
 |---|---|---|---|
-| terse | 0.930 | 0.022 | 128 |
-| "Be brief. ..." | 0.926 | 0.064 | 235 |
+| effort high | 0.271 | 0.813 | 1,128 |
+| effort medium, the default | 0.427 | 0.958 | 531 |
+| effort low | 0.563 | 0.938 | 258 |
+| effort medium, terse prompt | 0.549 | 0.938 | 334 |
+| effort low, terse prompt | 0.635 | 0.896 | 190 |
 
-714 problems have a correct reply. The chosen replies average 129 tokens (longest 588), and 688 of them come
-from the terse prompt. Where both terse samples of a problem are right, the shorter is on average 0.92 of the
-longer, so the selection adds little to what the prompt already does. The LoRA trained for 3 epochs, 126 steps,
-on all 714 rows. Summaries are in `results/eval_dev/` and `results/train4004/`.
+At the default effort 470 of the 531 tokens are reasoning. The best setting a caller can reach with no
+training is low effort with the terse prompt, and it is less accurate than the default, 0.896 against 0.958:
+5 of its 48 replies were a tool call or a commentary channel with no answer.
+
+## Base model on eval_dev
+
+144 items, seeds 0 1 2, through vLLM.
+
+| Setting | budget_avg_acc | correct within 2,048 | mean completion tokens | of which reasoning |
+|---|---|---|---|---|
+| effort medium, the default | 0.416 (0.011) | 0.968 (0.004) | 626 | 551 |
+| effort medium, terse prompt | 0.516 (0.014) | 0.958 (0.018) | 406 | 367 |
+| effort low | 0.574 (0.023) | 0.942 (0.024) | 297 | 193 |
+| effort low, terse prompt | 0.645 (0.014) | 0.919 (0.021) | 199 | 166 |
+
+The first row is the baseline: what the eval command gives for the base model. The last row is the bar. A tuned
+model that needs no prompt and no effort setting has to beat a caller who sets both.
 
 ```bash
-modal run brief/modal_app.py::baseline --set infamily_test --fresh-seed 4004 --per-cell 30 --seeds 0,1 \
-    --thinking off --batch-size 72 --max-new-tokens 600 --system-prompt '<prompt>'     # once per prompt
-modal run brief/modal_app.py::train --completions <the two directories under brief_eval, comma-separated>
-modal run brief/modal_app.py::baseline --set eval_dev --thinking off --batch-size 72 \
-    --adapter /mnt/halo/checkpoints/brief-v1/checkpoint-126
-modal run brief/modal_app.py::baseline --set eval_dev --thinking off --batch-size 72 --system-prompt '<terse>'
+modal run brief/modal_app.py::served --model openai/gpt-oss-20b --set eval_dev --seeds 0,1,2 \
+    --settings low+sys,low,medium+sys,medium --system-prompt '<terse>'
 ```
 
-## Data v2, 2026-12-03
+## Sampling the base model, 2026-12-04
 
-Two changes against v1, made together: the pool gains 360 longer problems (`arith_chain`, `date_offset` and
-`code_trace` at levels 5 to 8, 30 per cell, cap 1,024 tokens), and the selection is `reliable`. The other three
-train families do not grow past level 4.
+Both training arms learn from the base model's own replies. The pool is the 1,080 train-family problems of the
+Gemma entry (fresh seed 4004: 30 per family and level at levels 1 to 4, and 30 per cell of `arith_chain`,
+`date_offset` and `code_trace` at levels 5 to 8). Each problem is answered at four settings with three sampling
+seeds: 12 replies a problem, 12,960 in all, 13 minutes through vLLM. Every reply is kept with its grade and
+its length.
 
-Sampling of the longer problems, two sampling seeds per prompt:
-
-| System prompt | samples correct | cut at the cap | mean tokens of a correct reply |
-|---|---|---|---|
-| terse | 0.789 | 0.094 | 337 |
-| "Be brief. ..." | 0.804 | 0.121 | 500 |
-
-The two prompts are equally accurate on the train families, so where the terse prompt misses a problem the
-longer one usually misses it too, and the rule mostly drops rows. Of 1,080 problems, 1,060 have a correct reply
-and 979 are chosen: 890 from the terse prompt and 89 from "be brief". The chosen replies average 183 tokens.
-The LoRA trained for 3 epochs, 177 steps, with `max_length` 1,280 (`configs/v2-gemma4-26b-a4b-lora.yaml`).
-
-`eval_dev`, 144 items, thinking off, seeds 0 1 2, mean and sample standard deviation over the seeds:
-
-| Model | System prompt | budget_avg_acc | correct within 2,048 | mean tokens |
+| Setting | problems | samples correct | cut at the cap | mean completion tokens |
 |---|---|---|---|---|
-| base | terse | 0.694 (0.012) | 0.933 (0.004) | 177 |
-| data v1, checkpoint-126 | none | 0.699 (0.008) | 0.905 (0.015) | 154 |
-| data v2, checkpoint-177 | none | 0.718 (0.012) | 0.947 (0.011) | 165 |
+| effort low | levels 1 to 4 | 0.896 | 0.000 | 300 |
+| effort low, terse | levels 1 to 4 | 0.862 | 0.000 | 188 |
+| effort medium | levels 1 to 4 | 0.906 | 0.077 | 656 |
+| effort medium, terse | levels 1 to 4 | 0.925 | 0.025 | 445 |
+| effort low | levels 5 to 8 | 0.711 | 0.002 | 564 |
+| effort low, terse | levels 5 to 8 | 0.636 | 0.001 | 417 |
+| effort medium | levels 5 to 8 | 0.652 | 0.331 | 1,362 |
+| effort medium, terse | levels 5 to 8 | 0.745 | 0.168 | 1,009 |
 
-Differences per item, averaged over the seeds, with a 95% interval from 10,000 bootstrap resamples of the
-144 items:
+10,353 of the 12,960 replies are correct. 1,258 are off-format: cut at the cap, a tool call, a commentary
+channel or a second analysis channel. Those count as wrong and never become a training reply.
+
+```bash
+modal run brief/modal_app.py::served --model openai/gpt-oss-20b --set infamily_test --fresh-seed 4004 \
+    --per-cell 30 --seeds 0,1,2 --settings low+sys,low,medium+sys,medium --system-prompt '<terse>'
+modal run brief/modal_app.py::served --model openai/gpt-oss-20b --set infamily_test --fresh-seed 4004 \
+    --per-cell 30 --seeds 0,1,2 --levels 5,6,7,8 --families arith_chain,date_offset,code_trace \
+    --settings low+sys,low,medium+sys,medium --system-prompt '<terse>'
+```
+
+## The two arms
+
+Both train the same LoRA (rank 16 on the attention projections `q_proj`, `k_proj`, `v_proj`, `o_proj`) on the
+same sampled replies, with the system prompt and the effort setting removed from every row: a row's prompt is
+what the eval sends at the default effort.
+
+- **SFT, the baseline.** One reply per problem: the shortest correct one from a setting that got the problem
+  right on all three samples (`build_train.py --selection reliable`), at most 1,024 tokens. The model learns to
+  write that reply.
+- **Offline GRPO, the one change.** Every finished, on-format reply of a problem, right or wrong, with a
+  reward. Halo's `OfflineGRPOTrainer` ranks the replies of one problem against each other and pushes the model
+  toward the ones above the middle and away from the ones below. The reward is the metric with its steps
+  smoothed (`scoring.budget_reward`): 0 for a wrong reply, 1 for a correct one of at most 64 tokens, and 1/6
+  less for every doubling of its length. A problem whose replies all have the same reward teaches nothing and
+  is left out.
+
+Both run with `reset_sinks: false` and `attn_implementation: eager`. Halo's SFT default turns gpt-oss's
+attention sinks off for training, while the eval and any server load the hub model with them on, so both arms
+keep them live and frozen.
+
+One setting in the SFT config is there for Halo 1.3.0, the version in the public image. Its SFT loss trains an
+assistant span up to a turn terminator. gpt-oss closes its analysis channel with `<|end|>`, which is not one,
+so a row trained only its final channel: 11 tokens a row in the smoke run. `eos_token: "<|end|>"` in the config
+names it as one, and both channels train (244 tokens a row on the v1 set). Offline GRPO trains the whole reply
+without it.
+
+## SFT on data v1, 2026-12-04
+
+949 rows, mean 240 tokens (180 at levels 1 to 4, 392 at levels 5 to 8). 549 rows come from low effort with the
+terse prompt or without it at levels 1 to 4, and 32 from the default setting. 3 epochs, 714 steps, learning
+rate 1e-4, 654 seconds on one H100 (`configs/gptoss-v1-sft.yaml`).
+
+`eval_dev`, default effort, no system prompt, seeds 0 1 2, through vLLM:
+
+| Checkpoint | budget_avg_acc | correct within 2,048 | mean completion tokens |
+|---|---|---|---|
+| 238, epoch 1 | 0.609 (0.015) | 0.921 (0.021) | 271 |
+| 476, epoch 2 | 0.651 (0.004) | 0.958 (0.012) | 266 |
+| 714, epoch 3 | 0.634 (0.002) | 0.961 (0.004) | 282 |
+
+Epoch 2 on the transformers path: 0.644 (0.009), 0.951 (0.014), 259 tokens. So the tuned model with nothing set
+is level with the best prompted setting of the base model (0.645) and more accurate than it (0.958 against
+0.919). It does not beat it.
+
+```bash
+python brief/build_train.py --completions <the eight sampling folders> --selection reliable --max-tokens 1024 \
+    --out brief/train/gptoss-v1_sft.jsonl --grpo-out brief/train/gptoss-v1_grpo.jsonl
+modal run brief/modal_app.py::fit --config brief/configs/gptoss-v1-sft.yaml --name gptoss-v1-sft
+modal run brief/modal_app.py::served --model openai/gpt-oss-20b --set eval_dev --seeds 0,1,2 --settings medium \
+    --adapters /mnt/halo/checkpoints/gptoss-v1-sft/checkpoint-476
+```
+
+## Offline GRPO on data v1, 2026-12-04
+
+1,049 problems, 10,381 replies, 1,013 of them with reward 0, mean reward 0.595. One optimizer step holds 8
+replies, so one pass is 1,298 steps.
+
+The first run used the settings of Halo's shipped offline GRPO recipe (`configs/gptoss-v1-grpo.yaml`: learning
+rate 1e-4, `loss_type: dapo`, the floor under a below-median reply ramped from -0.5). `eval_dev` as above:
+
+| Step | budget_avg_acc | correct within 2,048 | mean completion tokens |
+|---|---|---|---|
+| 100 | 0.166 (0.017) | 0.208 (0.018) | 983 |
+| 200 | 0.409 (0.044) | 0.530 (0.052) | 242 |
+| 300 | 0.335 (0.010) | 0.396 (0.012) | 1,015 |
+| 400 | 0.554 (0.058) | 0.729 (0.061) | 282 |
+| 600 | 0.606 (0.002) | 0.801 (0.004) | 228 |
+| 800 | 0.592 (0.022) | 0.759 (0.028) | 394 |
+| 1,000 | 0.571 (0.032) | 0.762 (0.040) | 310 |
+| 1,298 | 0.603 (0.007) | 0.808 (0.014) | 252 |
+
+The model lost its accuracy inside the first 100 steps and never got it back. Three more runs changed one
+thing or two against that recipe, all on the same set:
+
+| Run | step 200 | step 600 | step 1,000 | step 1,298 |
+|---|---|---|---|---|
+| learning rate 1e-5 | 0.661, 0.847 | 0.173, 0.206 | 0.208, 0.250 | 0.278, 0.331 |
+| `loss_type: grpo`, floor fixed at -1.0, learning rate 2e-5 | 0.695, 0.854 | 0.635, 0.822 | 0.621, 0.803 | 0.628, 0.799 |
+| the same with `policy_gradient_formulation: reinforce` | 0.630, 0.889 | 0.502, 0.655 | 0.470, 0.625 | 0.512, 0.669 |
+
+Each cell is `budget_avg_acc`, then the share correct. Every run is best near step 200 and gets worse after
+it. The best point, 0.695, is above SFT's 0.651 and ten points less accurate. `loss_type: grpo` averages each
+reply over its own tokens before the step's mean, so a 1,000-token reply does not weigh ten times a 100-token
+one, and that was the most stable of the three.
+
+One thing came out of these runs. GRPO's short replies keep the reasoning and drop the working that gpt-oss
+writes a second time in the final channel. At step 200 of the second run in the table a reply has 149 reasoning
+tokens and 7 after them, against 226 and 40 for the SFT model and 551 and 75 for the base model. About a
+quarter of the correct sampled replies end with a one-line final channel, so SFT on the shortest sampled reply
+learns it only in part.
+
+```bash
+modal run brief/modal_app.py::fit --config brief/configs/gptoss-v1-grpo.yaml --method grpo/offline \
+    --name gptoss-v1-grpo
+modal run brief/modal_app.py::fit --config brief/configs/gptoss-v1-grpo.yaml --method grpo/offline \
+    --name gptoss-grpo-eq --overrides loss_type=grpo,min_log_prob=-1.0,initial_min_log_prob=-1.0,learning_rate=2e-5
+```
+
+## Data v2, a second round, 2026-12-04
+
+Self-distillation again: the v1 adapter (epoch 2) answered the same 1,080 problems at the same four settings,
+and the rule chose from both rounds. 977 rows, mean 185 tokens, 805 of them from the second round
+(`configs/gptoss-v2-sft.yaml`).
+
+| Checkpoint | budget_avg_acc | correct within 2,048 | mean completion tokens |
+|---|---|---|---|
+| 245, epoch 1 | 0.633 (0.014) | 0.843 (0.004) | 204 |
+| 490, epoch 2 | 0.655 (0.002) | 0.868 (0.007) | 199 |
+| 735, epoch 3 | 0.656 (0.023) | 0.866 (0.026) | 209 |
+
+Shorter and nine points less accurate, for the same headline. Not kept.
+
+## Data v3, the answer once, 2026-12-05
+
+What GRPO found, written into the data. gpt-oss reasons in its analysis channel and then writes the working
+out again in the final channel. Where the analysis of a sampled reply already holds the answer, v3 cuts the
+final channel down to its `Answer:` line (`build_train.py --answer-only`) and recounts the reply's tokens.
+8,391 of the 12,960 samples are cut this way. The analysis channel is never edited, and a reply whose analysis
+does not hold the answer keeps its final channel.
+
+The rule then runs as in v1: 949 rows, mean 208 tokens (152 at levels 1 to 4, 350 at levels 5 to 8), 931 of
+them with a one-line final channel. Same recipe (`configs/gptoss-v3-sft.yaml`), 516 seconds.
+
+| Checkpoint | budget_avg_acc | correct within 2,048 | mean completion tokens |
+|---|---|---|---|
+| 238, epoch 1 | 0.701 (0.020) | 0.928 (0.024) | 207 |
+| 476, epoch 2 | 0.710 (0.024) | 0.947 (0.028) | 210 |
+| 714, epoch 3 | 0.704 (0.015) | 0.931 (0.014) | 219 |
+
+0.710 against 0.651 for v1 at the same epoch, with accuracy inside the noise of v1's. Epoch 2 is the SFT
+candidate. Its long family is `logic_order`: 763 tokens a reply there on seed 0, against 77 to 138 on the other
+five.
+
+```bash
+python brief/build_train.py --completions <the eight sampling folders> --selection reliable --max-tokens 1024 \
+    --answer-only --out brief/train/gptoss-v3_sft.jsonl --grpo-out brief/train/gptoss-v3_grpo.jsonl
+modal run brief/modal_app.py::fit --config brief/configs/gptoss-v3-sft.yaml --name gptoss-v3-sft
+```
+
+## Offline GRPO on data v3, 2026-12-05
+
+The same edited replies as the SFT arm: 1,051 problems, 10,493 replies, 1,025 with reward 0, mean reward
+0.647. Two runs from the most stable v1 settings (`loss_type: grpo`, floor fixed at -1.0):
+
+| Run | step 100 | step 200 | step 300 | step 400 | step 500 |
+|---|---|---|---|---|---|
+| learning rate 1e-5, 500 steps | 0.729, 0.926 | 0.737, 0.926 | 0.733, 0.924 | 0.737, 0.900 | 0.736, 0.903 |
+| learning rate 2e-5, `kl_beta: 0.1`, 800 steps | 0.544, 0.951 | 0.649, 0.958 | 0.535, 0.850 | 0.195, 0.236 | 0.144, 0.178 |
+
+The first run is stable: the headline is flat from step 100 to the end and the accuracy slips two points
+after step 300. It is `configs/gptoss-v3-grpo.yaml`, 500 steps on 4,000 of the replies, 596 seconds. The KL
+penalty toward the base model did the opposite of what it is for: that run fell apart after step 200, and its
+replies grew to 1,500 tokens.
+
+```bash
+modal run brief/modal_app.py::fit --config brief/configs/gptoss-v3-grpo.yaml --method grpo/offline \
+    --name gptoss-v3-grpo-slow
+```
+
+## SFT or GRPO, 2026-12-05
+
+On `eval_dev` GRPO at step 200 leads SFT by 0.027 and is two points less accurate, and 144 items cannot settle
+either gap. So both were scored on 432 fresh items of the eval families (fresh seed 888, 18 per family and
+level, none in a fixed set), seeds 0 and 1, through vLLM. The rule was set before the run: the higher headline
+if its lead is clear of the noise, and otherwise the more accurate model.
+
+| Model | budget_avg_acc | correct within 2,048 | mean completion tokens |
+|---|---|---|---|
+| SFT v3, epoch 2 | 0.711 (0.005) | 0.932 (0.011) | 212 |
+| SFT v3, epoch 3 | 0.710 (0.008) | 0.942 (0.010) | 225 |
+| GRPO v3, step 200 | 0.728 (0.008) | 0.918 (0.011) | 151 |
+| GRPO v3, step 300 | 0.729 (0.011) | 0.914 (0.010) | 148 |
+| GRPO v3, step 500 | 0.721 (0.002) | 0.890 (0.002) | 139 |
+
+Differences per item, averaged over the seeds, from `compare.py`, with a 95% interval from 10,000 resamples of
+the 432 items:
 
 | Difference | budget_avg_acc | correct within 2,048 |
 |---|---|---|
-| v2 minus base with the terse prompt | +0.023 (-0.001 to +0.051) | +0.014 (-0.016 to +0.046) |
-| v2 minus v1 | +0.019 (-0.008 to +0.046) | +0.042 (+0.009 to +0.076) |
+| GRPO step 200 minus SFT epoch 2 | +0.017 (0.000 to +0.034) | -0.014 (-0.036 to +0.008) |
+| GRPO step 300 minus SFT epoch 2 | +0.018 (+0.001 to +0.035) | -0.017 (-0.041 to +0.005) |
+| SFT epoch 3 minus SFT epoch 2 | -0.001 (-0.013 to +0.011) | +0.010 (-0.007 to +0.027) |
 
-v2 is more accurate than v1, and that difference is clear of the noise. Its lead over the terse prompt is not:
-the interval reaches zero. Against the unprompted base model it still gives up five points of accuracy. The
-two changes were made together, so this run does not say which of them moved the numbers. v2 misses mostly at
-level 4 (0.852 correct): `schedule` items where nine durations are added in one line, `grid_walk` items where
-every step is written and one heading is wrong, and `ledger` (0.875).
-
-The first scoring job stopped after seed 0, so seeds 1 and 2 come from a second job with `--seeds 1,2`, and
-`results/eval_dev/brief-v2-.../summary.json` is built from the three completion files with the eval's own
-`summarize` and `across_seeds`.
+GRPO's lead at step 200 has an interval that ends at zero, and it gives up accuracy for it. By the rule the
+candidate is SFT v3 at epoch 2: the task is the same answers in fewer tokens, and it is the one whose accuracy
+stays near the base model's. GRPO is the shorter and the less accurate of the two.
 
 ```bash
-modal run brief/modal_app.py::baseline --set infamily_test --fresh-seed 4004 --per-cell 30 --seeds 0,1 \
-    --levels 5,6,7,8 --families arith_chain,date_offset,code_trace --thinking off --batch-size 72 \
-    --max-new-tokens 1024 --system-prompt '<prompt>'                                  # once per prompt
-modal run brief/modal_app.py::train --completions <the four directories under brief_eval, comma-separated> \
-    --config brief/configs/v2-gemma4-26b-a4b-lora.yaml --name brief-v2 --selection reliable
-modal run brief/modal_app.py::baseline --set eval_dev --thinking off --batch-size 72 \
-    --adapter /mnt/halo/checkpoints/brief-v2/checkpoint-177
-```
-
-## Regression check, 2026-12-03
-
-`regress.py` asks whether the tuned model still does ordinary work. 276 items, none like the training data:
-100 GSM8K test problems and 100 MMLU test questions (a fixed random draw of each, asked with no format
-instruction), 56 format instructions over 8 topics with a programmatic check, and 20 tool-call requests with
-five tools on offer. One sampling seed, thinking off, cap 768 tokens, same sampling settings as the eval.
-
-| Kind | n | base passes | data v2 passes | base mean tokens | data v2 mean tokens |
-|---|---|---|---|---|---|
-| math (GSM8K) | 100 | 0.91 | 0.92 | 212 | 131 |
-| knowledge (MMLU) | 100 | 0.81 | 0.79 | 336 | 241 |
-| format instructions | 56, 48 checked | 1.00 | 0.98 | 244 | 221 |
-| tool calls | 20 | 1.00 | 1.00 | 30 | 30 |
-
-On math and knowledge together, 164 items are right for both models, 8 for the base model only and 7 for v2
-only. The one instruction v2 misses asks for at least 40 words in capitals and gets 36. On the eight plain
-"Explain ..." prompts both models write about 500 words (517 and 498), so v2 does not turn every reply terse.
-Of the 56 instruction replies, 4 of the base model's and 5 of v2's reach the 768-token cap. Its math and knowledge replies are shorter at the same pass rate.
-
-Ten items of each kind also ran with thinking on. v2 still reasons there (48 to 695 thinking tokens per kind,
-against 110 to 715 for the base model), and math and tool calls pass at the same rate (9 of 10 and 10 of 10 for
-both). Most of the other replies hit the cap inside the reasoning, so that part says nothing more.
-
-This is one seed on 100 items per public set, so it would show a clear drop and not a small one.
-
-```bash
-modal run brief/modal_app.py::regress
-modal run brief/modal_app.py::regress --adapter /mnt/halo/checkpoints/brief-v2/checkpoint-177
-```
-
-## Data v2 against the terse prompt on fresh items, 2026-12-03
-
-`eval_dev` has 144 items, too few to settle a gap of 0.02. This run uses 432 fresh items from the eval families
-(seed 777, 18 per family and level, none in a fixed set), thinking off, sampling seeds 0 and 1.
-
-| Model | System prompt | budget_avg_acc | correct within 2,048 | mean tokens |
-|---|---|---|---|---|
-| base | terse | 0.708 (0.009) | 0.942 (0.007) | 171 |
-| data v2, checkpoint-177 | none | 0.739 (0.004) | 0.969 (0.002) | 162 |
-
-`compare.py` averages each item over the seeds, takes v2 minus base item by item, and resamples the items:
-
-| Difference, v2 minus base with the terse prompt | value | 95% interval |
-|---|---|---|
-| budget_avg_acc | +0.031 | +0.013 to +0.050 |
-| correct within 2,048 | +0.027 | +0.007 to +0.047 |
-
-Both intervals stay above zero. The largest family gap is `schedule`, 0.951 correct against 0.792. v2 was
-chosen on `eval_dev`, and these items played no part in that. The unprompted base model has not been scored on
-them.
-
-```bash
-modal run brief/modal_app.py::baseline --set eval_dev --fresh-seed 777 --per-cell 18 --seeds 0,1 --thinking off \
-    --batch-size 72 --adapter /mnt/halo/checkpoints/brief-v2/checkpoint-177
-modal run brief/modal_app.py::baseline --set eval_dev --fresh-seed 777 --per-cell 18 --seeds 0,1 --thinking off \
-    --batch-size 72 --system-prompt '<terse>'
-python brief/compare.py <v2 output directory> <base output directory>
-```
-
-## Data v3, 2026-12-04
-
-One mechanism changed against v2, in two places: how a prompt earns the right to supply a row.
-
-- The terse prompt was sampled with two more seeds over all 1,080 train problems, so it has four samples of
-  each problem to get right, not two. It is right every time on 854 problems (894 with two samples).
-- In v2 a "be brief" reply cut at the sampling cap counted as a miss, and the problem left the set. The 117
-  problems with a cut "be brief" sample and no finished wrong one were sampled again with that prompt at a cap
-  of 1,536 tokens, two seeds (`run_eval.py --ids`). 227 of the 234 replies finished, 204 are correct, and 93
-  problems are right both times. The new directory is a third source for the rule.
-
-| Set | rows | from terse | from "be brief" | from the resample | problems dropped | mean tokens | mean tokens, levels 1 to 4 |
-|---|---|---|---|---|---|---|---|
-| v2 | 979 | 890 | 89 | 0 | 101 | 183 | 125 |
-| v3 | 1,024 | 852 | 112 | 60 | 56 | 214 | 142 |
-
-The LoRA trained from the base model for 3 epochs, 177 steps, with `max_length` 1,536
-(`configs/v3-gemma4-26b-a4b-lora.yaml`); the longest row renders to 1,499 tokens.
-
-The 432 fresh items of the section above, thinking off, sampling seeds 0 and 1:
-
-| Model | System prompt | budget_avg_acc | correct within 2,048 | mean tokens |
-|---|---|---|---|---|
-| data v2, checkpoint-177 | none | 0.739 (0.004) | 0.969 (0.002) | 162 |
-| data v3, checkpoint-177 | none | 0.723 (0.001) | 0.961 (0.003) | 168 |
-
-| Difference, v3 minus v2 | value | 95% interval |
-|---|---|---|
-| budget_avg_acc | -0.015 | -0.030 to -0.000 |
-| correct within 2,048 | -0.008 | -0.025 to +0.009 |
-
-v3 is not better. Its replies are a little longer and no more accurate, so it loses at every budget. By family
-its accuracy is 0.910 against 0.951 on `schedule`, 0.944 against 0.972 on `ledger`, 0.979 against 0.965 on
-`logic_order` and 0.931 against 0.924 on `grid_walk`; none of these is clear of the noise on 72 items. A
-stricter test of the teacher's replies on the train families did not make the student more accurate on the
-eval families. v3 was not scored on `eval_dev` and has no regression check. v2 stays the candidate.
-
-```bash
-modal run brief/modal_app.py::baseline --set infamily_test --fresh-seed 4004 --per-cell 30 --seeds 2,3 \
-    --thinking off --batch-size 72 --max-new-tokens 600 --system-prompt '<terse>'      # levels 1 to 4
-modal run brief/modal_app.py::baseline --set infamily_test --fresh-seed 4004 --per-cell 30 --seeds 2,3 \
-    --levels 5,6,7,8 --families arith_chain,date_offset,code_trace --thinking off --batch-size 72 \
-    --max-new-tokens 1024 --system-prompt '<terse>'
-modal run brief/modal_app.py::baseline --set infamily_test --fresh-seed 4004 --per-cell 30 --seeds 0,1 \
-    --levels 1,2,3,4,5,6,7,8 --families code_trace,date_offset,base_mod --thinking off --batch-size 60 \
-    --max-new-tokens 1536 --system-prompt '<be brief>' --ids <the 117 ids, comma-separated>
-modal run brief/modal_app.py::train --completions <the five directories under brief_eval, comma-separated> \
-    --config brief/configs/v3-gemma4-26b-a4b-lora.yaml --name brief-v3 --selection reliable
-modal run brief/modal_app.py::baseline --set eval_dev --fresh-seed 777 --per-cell 18 --seeds 0,1 --thinking off \
-    --batch-size 72 --adapter /mnt/halo/checkpoints/brief-v3/checkpoint-177
-python brief/compare.py <v3 output directory> <v2 output directory>
-```
-
-## Data v2 on eval_test, 2026-12-04
-
-`eval_test` was not used for any choice before this run. 480 items, thinking off, sampling seeds 0 1 2, mean
-and sample standard deviation over the seeds. Seed 0 ran first, and seeds 1 and 2 in later jobs with
-`--seeds 1,2`; `results/eval_test/*/summary.json` is built from the three completion files with the eval's
-own `summarize` and `across_seeds`.
-
-| Model | System prompt | budget_avg_acc | correct within 2,048 | mean tokens |
-|---|---|---|---|---|
-| base | none | 0.434 (0.003) | 0.992 (0.006) | 524 |
-| base | "Be brief. ..." | 0.615 (0.002) | 0.983 (0.002) | 263 |
-| base | terse | 0.696 (0.005) | 0.942 (0.007) | 174 |
-| data v2, checkpoint-177 | none | 0.726 (0.011) | 0.968 (0.015) | 175 |
-
-Correct within each budget, mean over the seeds:
-
-| Model | System prompt | 64 | 128 | 256 | 512 | 1,024 | 2,048 |
-|---|---|---|---|---|---|---|---|
-| base | none | 0.000 | 0.000 | 0.050 | 0.615 | 0.947 | 0.992 |
-| base | "Be brief. ..." | 0.034 | 0.162 | 0.622 | 0.910 | 0.977 | 0.983 |
-| base | terse | 0.156 | 0.466 | 0.793 | 0.888 | 0.933 | 0.942 |
-| data v2, checkpoint-177 | none | 0.191 | 0.490 | 0.833 | 0.915 | 0.960 | 0.968 |
-
-![Correct within a token budget, eval_test](results/eval_test/budget_curve.svg)
-
-Differences per item, averaged over the seeds, from `compare.py`, with a 95% interval from 10,000 resamples
-of the 480 items:
-
-| Difference, v2 minus | budget_avg_acc | correct within 2,048 |
-|---|---|---|
-| base with no prompt | +0.292 (+0.279 to +0.305) | -0.024 (-0.035 to -0.013) |
-| base with "be brief" | +0.112 (+0.099 to +0.124) | -0.015 (-0.028 to -0.002) |
-| base with the terse prompt | +0.030 (+0.017 to +0.044) | +0.026 (+0.009 to +0.044) |
-
-v2 with no system prompt is ahead of all three at 64, 128 and 256 tokens, and ahead of the terse prompt at
-every budget. At 512 it is level with the "be brief" prompt (0.915 against 0.910). It is not free. At 1,024
-and 2,048 the "be brief" prompt is ahead of it, and at 2,048 so is the unprompted base model: v2 is 2.4 points
-less accurate than the base model, and the interval stays below zero. Seed 0 alone showed 0.4 points, by
-luck: v2's accuracy on the three seeds is 0.983, 0.967 and 0.954.
-
-Where v2 loses accuracy: `ledger` 0.933, `logic_order` 0.954, `grid_walk` 0.958 and `schedule` 0.963, and by
-level 0.983, 0.981, 0.972 and 0.936. `seq_next` and `unit_rate` stay at 1.000. The terse prompt loses more and
-mostly in one place, 0.771 on `schedule`. The base model misses 12 of its 1,440 replies, and 7 of those are
-cut at the 2,049-token cap.
-
-The unprompted base model was also scored on the 432 fresh items of the earlier section, seed 0: 0.437, 0.998
-correct, 521 tokens. Against it v2 (two seeds) leads by 0.302 (+0.285 to +0.318) and is 2.9 points less
-accurate (-0.043 to -0.016). The two item sets agree on what v2 costs.
-
-```bash
-modal run brief/modal_app.py::baseline --set eval_test --seeds 0,1,2 --thinking off --batch-size 72
-modal run brief/modal_app.py::baseline --set eval_test --seeds 0,1,2 --thinking off --batch-size 72 \
-    --system-prompt '<be brief>'                                                      # and '<terse>'
-modal run brief/modal_app.py::baseline --set eval_test --seeds 0,1,2 --thinking off --batch-size 72 \
-    --adapter /mnt/halo/checkpoints/brief-v2/checkpoint-177
-modal run brief/modal_app.py::baseline --set eval_dev --fresh-seed 777 --per-cell 18 --seeds 0 --thinking off \
-    --batch-size 72
-python brief/compare.py <v2 output directory> <base output directory>
-python brief/plot_budget_curve.py --out brief/results/eval_test/budget_curve.svg \
-    --run "<label>=<output directory>"                                                # once per curve
-```
-
-## GSM8K and MMLU, 500 questions each, 2026-12-04
-
-The regression check above has 100 questions per public set. This run has 500 GSM8K test problems and 500 MMLU
-test questions (`regress.py --public-items 500 --kinds math knowledge`), asked with no format instruction, one
-sampling seed, thinking off, cap 768 tokens. Nothing in the training data looks like either set.
-
-| Kind | Model | System prompt | passes | mean tokens | median tokens |
-|---|---|---|---|---|---|
-| math (GSM8K) | base | none | 0.910 | 219 | 204 |
-| math (GSM8K) | base | terse | 0.956 | 51 | 44 |
-| math (GSM8K) | data v2 | none | 0.920 | 147 | 134 |
-| knowledge (MMLU) | base | none | 0.822 | 336 | 310 |
-| knowledge (MMLU) | base | terse | 0.788 | 48 | 22 |
-| knowledge (MMLU) | data v2 | none | 0.808 | 246 | 230 |
-
-Differences per question from `compare.py`, with a 95% interval from 10,000 resamples of the 500 questions:
-
-| Difference, v2 minus | Kind | passes | tokens |
-|---|---|---|---|
-| base with no prompt | math | +0.010 (-0.008 to +0.030) | -72 (-76 to -67) |
-| base with no prompt | knowledge | -0.014 (-0.040 to +0.012) | -90 (-96 to -85) |
-| base with the terse prompt | math | -0.036 (-0.060 to -0.012) | +96 (+91 to +101) |
-| base with the terse prompt | knowledge | +0.020 (-0.014 to +0.054) | +197 (+187 to +208) |
-
-Against the unprompted base model v2 writes a third fewer tokens on GSM8K and a quarter fewer on MMLU, and its
-pass rate is inside the noise on both. The habit carries to questions that are not like the training problems,
-at a smaller size: on the eval families v2 writes a third of the base model's tokens.
-
-On these sets the terse prompt does better than v2. It answers GSM8K in 51 tokens and passes more often than
-either model (0.956), and it answers MMLU in 48. So on short, familiar questions a system prompt is the
-cheaper tool. v2's case is the multi-step problems of the eval, where the same prompt costs five points of
-accuracy, and the setting where the caller cannot set a system prompt.
-
-```bash
-modal run brief/modal_app.py::regress --public-items 500 --kinds math,knowledge --thinking-on-items 0
-modal run brief/modal_app.py::regress --public-items 500 --kinds math,knowledge --thinking-on-items 0 \
-    --adapter /mnt/halo/checkpoints/brief-v2/checkpoint-177
-modal run brief/modal_app.py::regress --public-items 500 --kinds math,knowledge --thinking-on-items 0 \
-    --system-prompt '<terse>'
-python brief/compare.py <v2 regress directory> <base regress directory>
-```
-
-## Thinking on, 2026-12-04
-
-Every training row has thinking off, and the headline numbers are thinking off. This run asks what the adapter
-does when the caller turns thinking on: `eval_dev`, 144 items, seeds 0 1 2, cap 2,049 tokens, reasoning
-counted.
-
-| Model | budget_avg_acc | correct within 2,048 | mean tokens | of which thinking | cut at the cap |
-|---|---|---|---|---|---|
-| base | 0.055 (0.004) | 0.275 (0.028) | 1,867 | 1,749 | 0.725 |
-| data v2, checkpoint-177 | 0.290 (0.007) | 0.868 (0.018) | 1,010 | 937 | 0.130 |
-
-v2 minus the base model: +0.235 (+0.217 to +0.252) on the headline and +0.593 (+0.530 to +0.655) on accuracy.
-
-The base model with thinking on reasons through the whole budget on most of these items and never answers:
-all 313 of its misses are replies cut at the cap. v2 thinks for about half as long and answers 87% of the
-items inside the cap; 56 of its 57 misses are cut replies. It was not trained on any reasoning, so this is a
-side effect and it was not chosen for. With thinking off v2 scores 0.718 on the same items, so thinking on is
-still the wrong setting for this kind of problem: it costs six times the tokens and loses accuracy to the cap.
-
-```bash
-modal run brief/modal_app.py::baseline --set eval_dev --seeds 0,1,2 --thinking on --batch-size 72 \
-    --adapter /mnt/halo/checkpoints/brief-v2/checkpoint-177
-```
-
-## Which of v2's two changes helped, 2026-12-04
-
-v2 changed two things against v1 at once: 360 longer problems in the pool, and the `reliable` selection. One
-more run separates them. It takes the v2 pool and the v1 rule, the shortest correct reply with no reliability
-test (`build_train.py --selection shortest --seeds 0 1`): 1,060 rows, mean 206 tokens, 3 epochs, 210 steps
-(`configs/v2-shortest-gemma4-26b-a4b-lora.yaml`). v1 itself had not been scored on the fresh items either.
-
-The 432 fresh items, thinking off, no system prompt, sampling seeds 0 and 1:
-
-| Training set | pool | rule | rows | budget_avg_acc | correct within 2,048 | mean tokens |
-|---|---|---|---|---|---|---|
-| v1, checkpoint-126 | 720 problems | shortest | 714 | 0.741 (0.002) | 0.953 (0.002) | 147 |
-| the extra run, checkpoint-210 | 1,080 problems | shortest | 1,060 | 0.732 (0.008) | 0.951 (0.000) | 154 |
-| v2, checkpoint-177 | 1,080 problems | reliable | 979 | 0.739 (0.004) | 0.969 (0.002) | 162 |
-
-| Difference | what it isolates | budget_avg_acc | correct within 2,048 |
-|---|---|---|---|
-| the extra run minus v1 | the longer problems | -0.009 (-0.025 to +0.007) | -0.001 (-0.020 to +0.017) |
-| v2 minus the extra run | the reliable rule | +0.007 (-0.008 to +0.022) | +0.017 (0.000 to +0.036) |
-| v2 minus v1 | both | -0.002 (-0.016 to +0.012) | +0.016 (0.000 to +0.032) |
-
-Neither change moved the headline: the three sets score the same within the noise. The longer problems alone
-did nothing. The reliable rule is where v2's accuracy comes from, 1.7 points, with an interval that ends at
-zero. Its replies are 8 tokens longer, so the headline stays where it was. v2 stays the candidate
-because the task is the same answers in fewer tokens, and at an equal headline it is the most accurate of the
-three. On `eval_dev` v2 led v1 by 0.019 on the headline, inside that set's noise; these 432 items say that
-lead was not real.
-
-The fixed part of the method does the work: the base model's short correct replies, trained on with the system
-prompt removed. All three sets beat the terse prompt on these items (0.708).
-
-```bash
-modal run brief/modal_app.py::train --completions <the four directories under brief_eval, comma-separated> \
-    --config brief/configs/v2-shortest-gemma4-26b-a4b-lora.yaml --name brief-v2-shortest --seeds 0,1
-modal run brief/modal_app.py::baseline --set eval_dev --fresh-seed 777 --per-cell 18 --seeds 0,1 --thinking off \
-    --batch-size 72 --adapter /mnt/halo/checkpoints/brief-v2-shortest/checkpoint-210  # and brief-v1/checkpoint-126
+modal run brief/modal_app.py::served --model openai/gpt-oss-20b --set eval_dev --fresh-seed 888 --per-cell 18 \
+    --seeds 0,1 --settings medium --adapters <the adapter directories, comma-separated>
 python brief/compare.py <one output directory> <the other>
 ```
 
-## Through vLLM, 2026-12-04
+## eval_test, 2026-12-05
 
-The numbers above come from transformers `generate` with the adapter loaded through PEFT. A served model goes
-through another engine, so this run repeats `eval_test` through Halo's vLLM image
-(`public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0`, vLLM 0.32.0, `--moe-backend triton`, one H100) with
-`run_eval.py --backend served`. The tuned model is served as a merged checkpoint: Halo's
-`scripts/after_training/merge_peft_adapters.py` folds the adapter into the base weights, and the merged
-directory gets the base model's own chat template back in place of the training one.
+`eval_test` was not used for any choice before these runs. 480 items, default effort, no system prompt, seeds
+0 1 2.
 
-480 items, thinking off, no system prompt, seeds 0 1 2, 64 requests in flight:
+The judged path: transformers, batch 120, one H100, one job per seed. `results/eval_test/*/summary.json` of
+these two runs is built from the three completion files with the eval's own `summarize` and `across_seeds`.
 
-| Model | Engine | budget_avg_acc | correct within 2,048 | mean tokens |
+| Model | budget_avg_acc | correct within 2,048 | mean completion tokens | of which reasoning | cut at the cap |
+|---|---|---|---|---|---|
+| base | 0.438 (0.004) | 0.951 (0.009) | 584 | 506 | 0.034 |
+| SFT v3, epoch 2 | 0.702 (0.010) | 0.924 (0.011) | 217 | 211 | 0.009 |
+
+The tuned model minus the base model, per item, from `compare.py`: +0.264 (+0.249 to +0.278) on the headline
+and -0.027 (-0.047 to -0.007) on accuracy. It writes 37% of the tokens, and it is 2.7 points less accurate.
+
+All models through vLLM, same items and seeds:
+
+| Model | Setting | budget_avg_acc | correct within 2,048 | mean completion tokens |
 |---|---|---|---|---|
-| base | transformers | 0.434 (0.003) | 0.992 (0.006) | 524 |
-| base | vLLM | 0.434 (0.005) | 0.994 (0.001) | 522 |
-| data v2, adapter | transformers | 0.726 (0.011) | 0.968 (0.015) | 175 |
-| data v2, merged | vLLM | 0.731 (0.007) | 0.976 (0.006) | 170 |
+| base | default | 0.426 (0.004) | 0.941 (0.008) | 607 |
+| base | default effort, terse prompt | 0.517 (0.004) | 0.963 (0.008) | 415 |
+| base | effort low | 0.573 (0.003) | 0.947 (0.011) | 291 |
+| base | effort low, terse prompt | 0.649 (0.008) | 0.912 (0.010) | 207 |
+| SFT v1, epoch 2 | default | 0.638 (0.005) | 0.929 (0.011) | 255 |
+| SFT v3, epoch 2 | default | 0.710 (0.004) | 0.935 (0.009) | 213 |
+| GRPO v3, step 200 | default | 0.721 (0.012) | 0.904 (0.020) | 150 |
+| GRPO v3, step 500, the end of the run | default | 0.733 (0.005) | 0.899 (0.005) | 135 |
 
-Through vLLM the tuned model leads by 0.297 (+0.284 to +0.310) and is 1.9 points less accurate (-0.030 to
--0.008). The result does not depend on the engine, and the merged checkpoint behaves like the adapter.
+Correct within each budget, mean over the seeds:
 
-The server's `usage.completion_tokens` counts the end token of a finished reply and the transformers backend
-does not, so the served backend takes one token off a finished reply. With that, a reply's count is the length
-of its text in tokens on both engines (checked on 200 replies each). A request's seed is derived from the
-sampling seed and the item, so the two engines do not draw the same samples, and a served run does not
-repeat itself exactly.
+| Model | Setting | 64 | 128 | 256 | 512 | 1,024 | 2,048 |
+|---|---|---|---|---|---|---|---|
+| base | default | 0.000 | 0.010 | 0.199 | 0.560 | 0.844 | 0.941 |
+| base | effort low, terse prompt | 0.065 | 0.388 | 0.766 | 0.860 | 0.902 | 0.912 |
+| SFT v3, epoch 2 | default | 0.207 | 0.576 | 0.787 | 0.849 | 0.906 | 0.935 |
+| GRPO v3, step 500 | default | 0.205 | 0.662 | 0.842 | 0.890 | 0.899 | 0.899 |
+
+![Correct within a token budget, eval_test, through vLLM](results/eval_test/gptoss_budget_curve.svg)
+
+Differences per item, averaged over the seeds, with a 95% interval from 10,000 resamples of the 480 items:
+
+| Difference, through vLLM | budget_avg_acc | correct within 2,048 |
+|---|---|---|
+| SFT v3 minus base at the default | +0.284 (+0.269 to +0.299) | -0.006 (-0.025 to +0.013) |
+| SFT v3 minus base, default effort, terse prompt | +0.193 (+0.179 to +0.207) | -0.029 (-0.045 to -0.013) |
+| SFT v3 minus base at effort low | +0.137 (+0.121 to +0.153) | -0.013 (-0.028 to +0.002) |
+| SFT v3 minus base at effort low, terse prompt | +0.061 (+0.046 to +0.076) | +0.022 (+0.005 to +0.040) |
+| SFT v3 minus SFT v1 | +0.072 (+0.060 to +0.085) | +0.006 (-0.010 to +0.021) |
+| GRPO v3 step 200 minus SFT v3 | +0.011 (-0.003 to +0.026) | -0.031 (-0.049 to -0.012) |
+| GRPO v3 step 500 minus SFT v3 | +0.023 (+0.008 to +0.037) | -0.036 (-0.056 to -0.017) |
+| GRPO v3 step 500 minus base at the default | +0.307 (+0.291 to +0.323) | -0.042 (-0.062 to -0.023) |
+
+What the numbers say:
+
+- The SFT model with nothing set beats every setting of the base model on the headline, the best prompted one
+  by 0.061, and it is 2.2 points more accurate than that one.
+- What it costs against the base model at the default depends on the engine: 2.7 points of accuracy on the
+  transformers path, with an interval that stays below zero, and 0.6 through vLLM, with one that does not. The
+  two engines do not draw the same samples. Taken together it gives up one to three points.
+- Offline GRPO is the shorter model, 135 tokens a reply, and the highest headline, 0.733. It gives up 3.6 points of
+  accuracy against SFT for 0.023. At a budget of 1,024 tokens or more it is behind SFT, and behind the base
+  model at 2,048.
+- The answer-only edit of v3 adds 0.072 over v1 with accuracy unchanged. It is the largest single gain after
+  the first SFT run.
+
+Where the SFT model's misses are, on the transformers path, as share correct, base then tuned:
+`logic_order` 0.771 and 0.854, `schedule` 0.958 and 0.867, `ledger` 0.996 and 0.950, `seq_next` 1.000 and
+0.950, `grid_walk` 0.988 and 0.963, `unit_rate` 0.996 and 0.963. By level: 0.992, 0.978, 0.925, 0.911 for the
+base model and 0.958, 0.931, 0.919, 0.889 for the tuned one. The two fail in different ways. Of the base
+model's 70 wrong replies, 49 are cut at the cap, 13 have no `Answer:` line (the ones read end on the bare
+value, and the eval holds a reply to the format the prompt asks for) and 8 give a wrong answer. Of the tuned
+model's 109, 13 are cut and 96 give a wrong answer. It is more accurate than the base model on `logic_order`,
+where 44 of the base model's replies run into the cap, and less accurate on the other five, where its short
+reasoning slips. `logic_order` is still its long family: 750 tokens a reply, against 74 to 134 on the others.
+
+A seed of `eval_test` on the transformers path took 57 minutes for the base model and 30 to 43 for the tuned
+one.
 
 ```bash
-modal run brief/modal_app.py::merge --adapter /mnt/halo/checkpoints/brief-v2/checkpoint-177 \
-    --out /mnt/halo/merged/brief-v2
-modal run brief/modal_app.py::served --set eval_test --seeds 0,1,2
-modal run brief/modal_app.py::served --set eval_test --seeds 0,1,2 --model /mnt/halo/merged/brief-v2
+modal run brief/modal_app.py::baseline --model openai/gpt-oss-20b --set eval_test --seeds 0 --batch-size 120
+modal run brief/modal_app.py::baseline --model openai/gpt-oss-20b --set eval_test --seeds 0 --batch-size 120 \
+    --adapter /mnt/halo/checkpoints/gptoss-v3-sft/checkpoint-476          # each once per seed: 0, 1, 2
+modal run brief/modal_app.py::served --model openai/gpt-oss-20b --set eval_test --seeds 0,1,2 \
+    --settings low+sys,low,medium+sys,medium --system-prompt '<terse>'
+modal run brief/modal_app.py::served --model openai/gpt-oss-20b --set eval_test --seeds 0,1,2 --settings medium \
+    --adapters <the four adapter directories, comma-separated>
+python brief/compare.py <one output directory> <the other>
+python brief/plot_budget_curve.py --out brief/results/eval_test/gptoss_budget_curve.svg \
+    --run "<label>=<output directory>"                                     # once per curve
 ```
 
-## From a clean clone, 2026-12-04
+A served run's summary names the base model only. Its adapter is in the directory's name.
 
-A check that the commands the manifest names give the result from the repository alone. A fresh clone of the
-branch, Halo's unmodified image `public.ecr.aws/whitecircle/halo:hopper-1.3.0`, one H100, no token.
+## Regression check, 2026-12-05
 
-Retraining. `modal_app.py::train` rebuilt the training set from the sampled replies and it came out
-byte-identical to `train/brief-v2_sft.jsonl`. The run's loss follows the first run's to within 0.0007 at
-every logged step. The retrained adapter on `eval_test`, three seeds:
+`regress.py` asks whether the tuned model still does ordinary work. 476 items, none like the training data:
+200 GSM8K test problems and 200 MMLU test questions (a fixed random draw of each, asked with no format
+instruction), 56 format instructions over 8 topics with a programmatic check on 48 of them, and 20 tool-call
+requests with five tools on offer. One sampling seed, default effort, cap 1,024 tokens, transformers path.
 
-| Adapter | budget_avg_acc | correct within 2,048 | mean tokens |
-|---|---|---|---|
-| the first run, `brief-v2/checkpoint-177` | 0.726 (0.011) | 0.968 (0.015) | 175 |
-| the rerun, `brief-v2-rerun/checkpoint-177` | 0.731 (0.003) | 0.969 (0.005) | 168 |
+| Kind | n | base passes | tuned passes | base mean tokens | tuned mean tokens | base cut at the cap | tuned cut |
+|---|---|---|---|---|---|---|---|
+| math (GSM8K) | 200 | 0.845 | 0.895 | 393 | 166 | 0.055 | 0.000 |
+| knowledge (MMLU) | 200 | 0.660 | 0.735 | 438 | 136 | 0.110 | 0.005 |
+| format instructions | 56, 48 checked | 0.979 | 0.938 | 517 | 294 | 0.161 | 0.036 |
+| tool calls | 20 | 0.950 | 1.000 | 55 | 42 | 0.000 | 0.000 |
 
-The rerun minus the first run: +0.004 (-0.004 to +0.013) on the headline and +0.001 (-0.010 to +0.011) on
-accuracy. The rerun minus the base model: +0.297 (+0.284 to +0.309) and -0.023 (-0.035 to -0.012).
+Per question, tuned minus base: +0.050 (+0.010 to +0.090) passes and -227 tokens on math, +0.075 (0.000 to
++0.150) and -302 tokens on knowledge, -0.042 (-0.125 to +0.042) and -211 tokens on the format instructions.
 
-The training command by itself, with the clone mounted at `/workspace` and no environment variable set, ran
-177 steps and saved the adapter in 335 seconds, model load included, and wrote nothing into the checkout:
+The gain on math and knowledge is the cap, not knowledge: a cut reply fails, and the base model is cut on 11
+math and 22 knowledge questions. On the replies that finished, the two pass at the same rate: 0.894 and 0.895
+on math, 0.730 and 0.739 on knowledge. So on questions unlike the training problems the adapter leaves what
+the model gets right where it was and answers in 31% to 42% of the tokens.
+
+On the format instructions the tuned model misses 3 of 48: a JSON object and two all-capitals replies. The
+base model misses one, a reply cut at the cap. On the eight plain "Explain ..." prompts the tuned model writes
+486 words on average and the base model 377, so it does not turn every reply terse. What it cuts is the
+reasoning: 33 reasoning tokens a reply on the instructions, against 279.
+
+This is one seed, so it would show a clear drop and not a small one.
 
 ```bash
-halo launch sft brief/configs/v2-gemma4-26b-a4b-lora.yaml -n 1 --output_dir=/tmp/brief-v2 --report_to=none
+modal run brief/modal_app.py::regress --model openai/gpt-oss-20b --public-items 200 --max-new-tokens 1024
+modal run brief/modal_app.py::regress --model openai/gpt-oss-20b --public-items 200 --max-new-tokens 1024 \
+    --adapter /mnt/halo/checkpoints/gptoss-v3-sft/checkpoint-476
+python brief/compare.py <tuned regress directory> <base regress directory> --kind math
 ```
 
-The short check the manifest's `run.command` runs, 48 evenly spaced `eval_test` items at seed 0:
+## From a clean clone, 2026-12-05
+
+A check that the training command gives the adapter from the repository alone. A fresh clone of the branch
+mounted at `/workspace` in Halo's unmodified image `public.ecr.aws/whitecircle/halo:hopper-1.3.0`, one H100, no
+token, no environment variable set:
 
 ```bash
-python brief/run_eval.py --model google/gemma-4-26B-A4B-it --thinking off --limit 48 --seeds 0 --batch-size 48 \
-    --adapter <adapter>
+halo launch sft brief/configs/gptoss-v3-sft.yaml -n 1 --output_dir=/tmp/gptoss-v3-sft --report_to=none
 ```
 
-| Model | budget_avg_acc | correct within 2,048 | mean tokens |
-|---|---|---|---|
-| base | 0.434 | 1.000 | 508 |
-| the first run's adapter | 0.694 | 0.938 | 162 |
+714 steps in 664 seconds, 730 with the model load, and nothing written into the checkout. The loss is the
+first run's at all 142 logged steps, and `checkpoint-476/adapter_model.safetensors` has the first run's
+SHA-256, `9793756c...2478d`. So the scores above are the retrained adapter's scores.
 
-With an empty model cache it took 336 seconds: 161 for the 49 GB download and 135 for the 715 generation
-steps. It peaks at 62 GiB. A second run with the model cached took 216 seconds and gave the same score, so
-the slice repeats exactly on the same hardware. A slice of 48 items at one seed is a smoke test and not a measurement: the same
-adapter scores 0.731 on 96 items and 0.726 on all 480 at three seeds.
+The two runs did not use the same Halo code. The first ran through `modal_app.py`, which adds `brief/` to the
+Halo 1.3.0 the image holds. The clean run mounts the whole clone, so it runs the clone's `halo/`, the
+competition branch. That code closes a gpt-oss analysis span itself, and the image's does not (see "The two
+arms"). With `eos_token: "<|end|>"` in the config both train the same 604,839 tokens.
 
-Two things the clean runs found. A batch of 96 runs out of memory on an 80 GB H100 for the base model, and
-for the adapter too unless `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` is set, which the Modal image
-did and the plain image does not. `run_eval.py` now sets it when the caller has not, and the judged commands
-use batches of 72 and 48. `halo launch` reads the dataset path against `/workspace`, so the checkout has to be
-mounted there, as Halo's own launcher mounts it.
+## Found on the way
+
+- **Halo 1.3.0 SFT trains only the final channel of a gpt-oss row** unless `<|end|>` is named as a terminator.
+  The run does not fail. It trains 11 tokens a row and the model learns nothing about its reasoning.
+- **vLLM refuses a LoRA beside gpt-oss with `--moe-backend triton`** ("kernel does not support LoRA"), the flag
+  Halo's compose file sets. Without the flag it serves the adapter, and its scores agree with the transformers
+  path. `modal_app.py::served --adapters` drops the flag when it serves adapters.
+- **Halo's shipped offline GRPO settings are too strong for this data.** At learning rate 1e-4 the model lost
+  three quarters of its accuracy in 100 steps. A tenth of the rate, `loss_type: grpo` and a fixed floor made it
+  stable.
+- **`kl_beta: 0.1` made offline GRPO worse here**, not safer.

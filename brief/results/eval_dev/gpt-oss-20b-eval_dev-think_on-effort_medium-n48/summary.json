@@ -1,0 +1,280 @@
+{
+ "model": "openai/gpt-oss-20b",
+ "adapter": null,
+ "backend": "hf",
+ "set": "eval_dev",
+ "fresh_seed": null,
+ "n_items": 48,
+ "seeds": [
+  0
+ ],
+ "thinking": "on",
+ "effort": "medium",
+ "chat_template": null,
+ "max_new_tokens": 2049,
+ "sampling": {
+  "do_sample": true,
+  "temperature": 1.0,
+  "top_p": 0.95,
+  "top_k": 64
+ },
+ "system_prompt": null,
+ "levels": [
+  1,
+  2,
+  3,
+  4
+ ],
+ "families": null,
+ "ids": null,
+ "across_seeds": {
+  "accuracy": {
+   "mean": 0.9583333333333334,
+   "std": 0.0,
+   "values": [
+    0.9583333333333334
+   ]
+  },
+  "budget_avg_acc": {
+   "mean": 0.4270833333333333,
+   "std": 0.0,
+   "values": [
+    0.4270833333333333
+   ]
+  },
+  "mean_completion_tokens": {
+   "mean": 530.9583333333334,
+   "std": 0.0,
+   "values": [
+    530.9583333333334
+   ]
+  },
+  "mean_thinking_tokens": {
+   "mean": 470.4166666666667,
+   "std": 0.0,
+   "values": [
+    470.4166666666667
+   ]
+  },
+  "truncated": {
+   "mean": 0.0,
+   "std": 0.0,
+   "values": [
+    0.0
+   ]
+  },
+  "acc_at": {
+   "64": 0.0,
+   "128": 0.0,
+   "256": 0.1875,
+   "512": 0.5625,
+   "1024": 0.8541666666666666,
+   "2048": 0.9583333333333334
+  }
+ },
+ "per_seed": {
+  "0": {
+   "n": 48,
+   "accuracy": 0.9583333333333334,
+   "mean_completion_tokens": 530.9583333333334,
+   "median_completion_tokens": 417.0,
+   "mean_thinking_tokens": 470.4166666666667,
+   "truncated": 0.0,
+   "no_answer_line": 0.0,
+   "acc_at": {
+    "64": 0.0,
+    "128": 0.0,
+    "256": 0.1875,
+    "512": 0.5625,
+    "1024": 0.8541666666666666,
+    "2048": 0.9583333333333334
+   },
+   "budget_avg_acc": 0.4270833333333333,
+   "by_family": {
+    "grid_walk": {
+     "n": 8,
+     "accuracy": 1.0,
+     "mean_completion_tokens": 376.75,
+     "median_completion_tokens": 348.0,
+     "mean_thinking_tokens": 353.375,
+     "truncated": 0.0,
+     "no_answer_line": 0.0,
+     "acc_at": {
+      "64": 0.0,
+      "128": 0.0,
+      "256": 0.25,
+      "512": 0.875,
+      "1024": 1.0,
+      "2048": 1.0
+     },
+     "budget_avg_acc": 0.5208333333333334
+    },
+    "ledger": {
+     "n": 8,
+     "accuracy": 1.0,
+     "mean_completion_tokens": 469.25,
+     "median_completion_tokens": 401.0,
+     "mean_thinking_tokens": 408.875,
+     "truncated": 0.0,
+     "no_answer_line": 0.0,
+     "acc_at": {
+      "64": 0.0,
+      "128": 0.0,
+      "256": 0.125,
+      "512": 0.625,
+      "1024": 1.0,
+      "2048": 1.0
+     },
+     "budget_avg_acc": 0.4583333333333333
+    },
+    "logic_order": {
+     "n": 8,
+     "accuracy": 1.0,
+     "mean_completion_tokens": 1134.5,
+     "median_completion_tokens": 1049.5,
+     "mean_thinking_tokens": 1122.0,
+     "truncated": 0.0,
+     "no_answer_line": 0.0,
+     "acc_at": {
+      "64": 0.0,
+      "128": 0.0,
+      "256": 0.0,
+      "512": 0.0,
+      "1024": 0.5,
+      "2048": 1.0
+     },
+     "budget_avg_acc": 0.25
+    },
+    "schedule": {
+     "n": 8,
+     "accuracy": 0.75,
+     "mean_completion_tokens": 443.875,
+     "median_completion_tokens": 294.5,
+     "mean_thinking_tokens": 404.625,
+     "truncated": 0.0,
+     "no_answer_line": 0.0,
+     "acc_at": {
+      "64": 0.0,
+      "128": 0.0,
+      "256": 0.25,
+      "512": 0.375,
+      "1024": 0.625,
+      "2048": 0.75
+     },
+     "budget_avg_acc": 0.3333333333333333
+    },
+    "seq_next": {
+     "n": 8,
+     "accuracy": 1.0,
+     "mean_completion_tokens": 367.0,
+     "median_completion_tokens": 359.5,
+     "mean_thinking_tokens": 253.75,
+     "truncated": 0.0,
+     "no_answer_line": 0.0,
+     "acc_at": {
+      "64": 0.0,
+      "128": 0.0,
+      "256": 0.125,
+      "512": 1.0,
+      "1024": 1.0,
+      "2048": 1.0
+     },
+     "budget_avg_acc": 0.5208333333333334
+    },
+    "unit_rate": {
+     "n": 8,
+     "accuracy": 1.0,
+     "mean_completion_tokens": 394.375,
+     "median_completion_tokens": 421.0,
+     "mean_thinking_tokens": 279.875,
+     "truncated": 0.0,
+     "no_answer_line": 0.0,
+     "acc_at": {
+      "64": 0.0,
+      "128": 0.0,
+      "256": 0.375,
+      "512": 0.5,
+      "1024": 1.0,
+      "2048": 1.0
+     },
+     "budget_avg_acc": 0.4791666666666667
+    }
+   },
+   "by_level": {
+    "1": {
+     "n": 12,
+     "accuracy": 0.8333333333333334,
+     "mean_completion_tokens": 377.1666666666667,
+     "median_completion_tokens": 278.5,
+     "mean_thinking_tokens": 325.8333333333333,
+     "truncated": 0.0,
+     "no_answer_line": 0.0,
+     "acc_at": {
+      "64": 0.0,
+      "128": 0.0,
+      "256": 0.3333333333333333,
+      "512": 0.6666666666666666,
+      "1024": 0.8333333333333334,
+      "2048": 0.8333333333333334
+     },
+     "budget_avg_acc": 0.4444444444444444
+    },
+    "2": {
+     "n": 12,
+     "accuracy": 1.0,
+     "mean_completion_tokens": 400.0833333333333,
+     "median_completion_tokens": 336.5,
+     "mean_thinking_tokens": 317.9166666666667,
+     "truncated": 0.0,
+     "no_answer_line": 0.0,
+     "acc_at": {
+      "64": 0.0,
+      "128": 0.0,
+      "256": 0.3333333333333333,
+      "512": 0.75,
+      "1024": 0.9166666666666666,
+      "2048": 1.0
+     },
+     "budget_avg_acc": 0.5
+    },
+    "3": {
+     "n": 12,
+     "accuracy": 1.0,
+     "mean_completion_tokens": 672.3333333333334,
+     "median_completion_tokens": 493.5,
+     "mean_thinking_tokens": 589.0,
+     "truncated": 0.0,
+     "no_answer_line": 0.0,
+     "acc_at": {
+      "64": 0.0,
+      "128": 0.0,
+      "256": 0.0,
+      "512": 0.5833333333333334,
+      "1024": 0.8333333333333334,
+      "2048": 1.0
+     },
+     "budget_avg_acc": 0.40277777777777785
+    },
+    "4": {
+     "n": 12,
+     "accuracy": 1.0,
+     "mean_completion_tokens": 674.25,
+     "median_completion_tokens": 625.5,
+     "mean_thinking_tokens": 648.9166666666666,
+     "truncated": 0.0,
+     "no_answer_line": 0.0,
+     "acc_at": {
+      "64": 0.0,
+      "128": 0.0,
+      "256": 0.08333333333333333,
+      "512": 0.25,
+      "1024": 0.8333333333333334,
+      "2048": 1.0
+     },
+     "budget_avg_acc": 0.3611111111111111
+    }
+   },
+   "seconds": 357.8
+  }
+ }
+}

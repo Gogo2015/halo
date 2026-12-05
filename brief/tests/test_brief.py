@@ -29,7 +29,7 @@ from brief.build_train import (  # noqa: E402
     with_analysis,
     with_answer_only,
 )
-from brief.compare import item_scores, paired_difference, reply_scores  # noqa: E402
+from brief.compare import item_scores, load, paired_difference, reply_scores  # noqa: E402
 from brief.regress import (  # noqa: E402
     INSTRUCTIONS,
     TOOLS,
@@ -439,6 +439,15 @@ def test_regression_replies_are_compared_on_checked_items_only():
         {"id": "instruct-open-0", "passed": None, "completion_tokens": 700},
     ]
     assert reply_scores(replies) == {"math-1": {"passed": 1.0, "completion_tokens": 120.0}}
+
+
+def test_a_gpt_oss_regression_run_is_read_from_its_default_effort_replies(tmp_path):
+    reply = {"id": "math-1", "kind": "math", "passed": True, "completion_tokens": 120}
+    (tmp_path / "replies_default_effort.jsonl").write_text(json.dumps(reply) + "\n", encoding="utf-8")
+    assert load(str(tmp_path)) == [reply]
+    (tmp_path / "replies_default_effort.jsonl").unlink()
+    with pytest.raises(SystemExit):
+        load(str(tmp_path))
 
 
 def test_served_backend_sends_the_eval_sampling_and_leaves_the_end_token_out_of_the_count():

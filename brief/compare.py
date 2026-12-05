@@ -1,7 +1,7 @@
 """Compare two runs on the same items: paired differences with a bootstrap interval.
 
     python brief/compare.py <run_eval output dir A> <run_eval output dir B>
-    python brief/compare.py <regress output dir A> <regress output dir B>      # its thinking-off replies
+    python brief/compare.py <regress output dir A> <regress output dir B> [--kind math]
 
 Each item's score is averaged over the seeds of its run, then A minus B is taken item by item. The interval
 resamples the items, since the items, not the sampling seeds, are the larger source of noise.
@@ -61,11 +61,11 @@ def paired_difference(a: dict[str, dict], b: dict[str, dict], metric: str, seed:
 
 
 def load(directory: str) -> list[dict]:
-    files = sorted(Path(directory).glob("completions_seed*.jsonl")) or sorted(
-        Path(directory).glob("replies_thinking_off.jsonl")
-    )
+    # a regression run holds one main pass: thinking off for Gemma, the default effort for gpt-oss
+    patterns = ("completions_seed*.jsonl", "replies_thinking_off.jsonl", "replies_default_effort.jsonl")
+    files = next((found for pattern in patterns if (found := sorted(Path(directory).glob(pattern)))), None)
     if not files:
-        raise SystemExit(f"no completions_seed*.jsonl or replies_thinking_off.jsonl in {directory}")
+        raise SystemExit(f"none of {', '.join(patterns)} in {directory}")
     return [json.loads(line) for f in files for line in f.open(encoding="utf-8")]
 
 
@@ -73,8 +73,9 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("a")
     ap.add_argument("b")
+    ap.add_argument("--kind", default=None, help="only a regression run's items of this kind")
     args = ap.parse_args()
-    a, b = load(args.a), load(args.b)
+    a, b = ([r for r in load(d) if args.kind in (None, r.get("kind"))] for d in (args.a, args.b))
     scores, metrics = (
         (reply_scores, ("passed", "completion_tokens"))
         if "passed" in a[0]

@@ -3,7 +3,7 @@
 # (brief/build_train.py --grpo-out --answer-only): prompt, completions, rewards.
 # Against Halo's shipped recipe, which lost the model's accuracy within 100 steps on the v1 set: every reply
 # counts alike whatever its length (loss_type grpo), the floor under a below-median reply's tokens stays at
-# -1.0, and the learning rate is lower.
+# -1.0, and the learning rate is a tenth.
 # Launch (inside the Halo image):
 #   halo launch grpo/offline brief/configs/gptoss-v3-grpo.yaml -n 1 --output_dir=<dir> --report_to=none
 # The dataset below is in the repository.
@@ -47,14 +47,15 @@ per_device_train_batch_size: 1
 per_device_eval_batch_size: 1
 gradient_accumulation_steps: 8
 num_train_epochs: 1
-learning_rate: 2.0e-05
+max_steps: 500  # 4,000 of the set's 10,493 replies
+learning_rate: 1.0e-05
 lr_scheduler_type: cosine
 warmup_steps: 10
 seed: 0
 
 # --- Checkpointing ---
 save_strategy: steps
-save_steps: 100
+save_steps: 50
 save_total_limit: 20
 save_only_model: true
 eval_strategy: "no"
