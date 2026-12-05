@@ -48,7 +48,7 @@ bash -c "if [ -f brief/run_eval.py ]; then python brief/run_eval.py --model goog
 One H100, 5.6 minutes with the model download. It scores the adapter on 48 of the 480 problems and
 prints the summary. `brief/` is new in this submission, so on the base commit the command downloads `brief/`
 from the public fork at commit e56dddcb into `/tmp` and scores the base model, with no adapter, on the same 48
-problems. The full eval is `finetune.eval_command`, and the training run is `finetune.command`.
+problems. With the model already cached, the base commit took 287 s and the submission 185 s. The full eval is `finetune.eval_command`, and the training run is `finetune.command`.
 
 ## What it builds on
 

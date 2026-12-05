@@ -58,6 +58,8 @@ to.</p>
 </div>
 <p class="note">480 held-out problems from six problem families the adapter never trained on. Thinking off, no
 system prompt, three sampling seeds.</p>
+<p class="note">A terse system prompt gets the base model to 0.696 with no training. The adapter adds 0.030
+and 2.6 points of accuracy on top of that.</p>
 
 <h2>What I did and why</h2>
 <p>On a local model every generated token is latency. A reply three times longer than it needs to be is three
@@ -309,11 +311,13 @@ python -m pytest brief/tests -q</code></pre>
   <li><b>Modal.</b> Every GPU job ran on Modal, one H100 per job: sampling the base model, the Halo SFT runs,
   every eval and regression check, and the vLLM server in a sandbox. Each job runs Halo's public image, and
   results are kept on a Modal volume. <code>brief/modal_app.py</code> has one entry point per step. Spend
-  through Dec 4 was $97.19, all of it competition credits. A training run is 3 minutes. Most of the time went to
+  through Dec 4 was $97.70 on Modal's billing summary, all of it covered by competition credits and free
+  allowances. A training run is 3 minutes. Most of the time went to
   scoring.</li>
   <li><b>Hugging Face.</b> The Hub serves the base model, GSM8K and MMLU. It hosts the adapter, the dataset and
   this page.</li>
-  <li><b>Claude Code</b> with Claude Fable 5.2 was the coding agent.</li>
+  <li><b>Claude Code</b> with Claude Fable 5.2 was the coding agent. The session logs are attached to the
+  submission as trajectories.</li>
 </ul>
 
 </main>
