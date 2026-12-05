@@ -1,0 +1,64 @@
+# Offline GRPO for gpt-oss-20b, the one change against the SFT baseline: the same LoRA on the same sampled
+# replies, trained on every reply of a problem with its reward and not on the one shortest reply. A row is one
+# problem (brief/build_train.py --grpo-out): prompt, completions, rewards.
+# Launch (inside the Halo image):
+#   halo launch grpo/offline brief/configs/gptoss-v1-grpo.yaml -n 1 --output_dir=<dir> --report_to=none
+# The dataset below is in the repository.
+
+# --- Model ---
+model_name_or_path: openai/gpt-oss-20b
+moe_balancing: none
+
+# --- Attention: live, frozen sinks, as in the SFT config ---
+reset_sinks: false
+attn_implementation: eager
+
+# --- Dataset ---
+dataset:
+- brief/train/gptoss-v1_grpo.jsonl
+
+# --- LoRA: attention only, so the save is a plain PEFT adapter ---
+use_peft: true
+lora_r: 16
+lora_alpha: 32
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+
+# --- Offline GRPO ---
+# A reply's advantage is its reward ranked inside its problem's replies. One optimizer step holds
+# per_device_train_batch_size x gradient_accumulation_steps replies.
+advantage_method: quantile_norm
+loss_type: dapo
+kl_beta: 0.0
+initial_min_log_prob: -0.5
+max_prompt_length: 1024
+max_completion_length: 1100  # the set holds replies of at most 1,024 tokens, plus the turn's markers
+use_chunked_grpo_logprobs: true
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+num_train_epochs: 1
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 10
+seed: 0
+
+# --- Checkpointing ---
+save_strategy: steps
+save_steps: 100
+save_total_limit: 8
+save_only_model: true
+eval_strategy: "no"
+generate_eval_examples: false
+output_dir: checkpoints/gptoss-v1-grpo
+
+# --- Logging ---
+logging_steps: 5
+report_to: none
+remove_unused_columns: false
+dataloader_num_workers: 2

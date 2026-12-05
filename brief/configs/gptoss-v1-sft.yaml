@@ -1,0 +1,63 @@
+# SFT baseline for gpt-oss-20b: a LoRA, one GPU, on the shortest reply from a setting that got the problem
+# right on every sample (brief/build_train.py --selection reliable). A row holds the reply's analysis channel
+# and its final channel, with no system prompt.
+# Launch (inside the Halo image):
+#   halo launch sft brief/configs/gptoss-v1-sft.yaml -n 1 --output_dir=<dir> --report_to=none
+# The dataset below is in the repository.
+
+# --- Model ---
+model_name_or_path: openai/gpt-oss-20b
+moe_balancing: none
+
+# --- Attention ---
+# The eval loads the adapter on the hub model, whose attention sinks are live, so the run keeps them live
+# and frozen. On an H100 only eager and flex_attention carry a sink.
+reset_sinks: false
+attn_implementation: eager
+
+# --- Dataset ---
+dataset:
+- brief/train/gptoss-v1_sft.jsonl
+conversation_field: messages
+
+# --- LoRA: attention only, so the save is a plain PEFT adapter ---
+use_peft: true
+lora_r: 16
+lora_alpha: 32
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+
+# --- Training ---
+packing: false   # refused on eager attention for this family
+max_length: 1536  # a row past max_length is rejected, not cut
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 4
+num_train_epochs: 3
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 10
+seed: 0
+
+# --- Checkpointing ---
+save_strategy: epoch
+save_total_limit: 3
+save_only_model: true
+eval_strategy: "no"
+output_dir: checkpoints/gptoss-v1-sft
+
+# --- Logging ---
+logging_steps: 5
+report_to: none
+remove_unused_columns: false
+dataloader_num_workers: 2
+
+# --- Chat template ---
+# The model's own template. From this marker a row trains what the model writes after the generation prompt:
+# the analysis channel, the final channel and the end token. Halo 1.3.0 trains a span only up to a turn
+# terminator, and the analysis channel closes with <|end|>, which is none: named as the eos token it is one,
+# so both channels train. Without this line a row trains its final channel alone.
+assistant_message_template: "<|start|>assistant"
+eos_token: "<|end|>"

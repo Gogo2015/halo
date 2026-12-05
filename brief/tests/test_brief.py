@@ -323,6 +323,12 @@ def test_committed_training_sets_repeat_no_held_out_prompt():
         assert not held_out.intersection(prompts), path.name
         stats = json.loads(Path(f"{path}.stats.json").read_text(encoding="utf-8"))
         assert len(rows) == stats["problems_chosen"], path.name
+        grouped = path.with_name(path.name.replace("_sft.jsonl", "_grpo.jsonl"))
+        if grouped.exists():  # the offline GRPO set built from the same samples
+            groups = [json.loads(line) for line in grouped.open(encoding="utf-8")]
+            assert not held_out.intersection(group["prompt"][0]["content"] for group in groups), grouped.name
+            assert len(groups) == stats["grpo"]["problems"], grouped.name
+            assert all(len(group["completions"]) == len(group["rewards"]) for group in groups), grouped.name
 
 
 def test_training_template_renders_a_row_as_the_thinking_off_prompt_plus_the_reply():
