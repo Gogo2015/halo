@@ -6,6 +6,7 @@
 Four kinds of items, none of them like the training data: math word problems (GSM8K), multiple-choice knowledge
 (MMLU), format instructions with a programmatic check, and tool calls. Everything runs with thinking off, the
 mode the adapter was trained in, and the first ``--thinking-on-items`` of each kind run again with thinking on.
+gpt-oss always reasons, so it gets one pass over everything at its default reasoning effort.
 It prints pass rates and reply lengths per kind and writes every reply to ``--out``.
 """
 
@@ -116,7 +117,11 @@ _CHOICE_PATTERNS = (
     (re.compile(r"\*\*\(?([ABCD])[).:*\s]"), 0),  # a bolded letter
     (re.compile(r"^\s*\(?([ABCD])(?:[).:]|\s*$)", re.MULTILINE), 0),  # a line that opens with one
 )
-_TOOL_CALL = re.compile(r"<\|tool_call>call:(\w+)\{(.*?)\}<tool_call\|>", re.DOTALL)
+# A tool call as (name, arguments), the way each model writes one: Gemma 4, then gpt-oss (harmony).
+_TOOL_CALLS = (
+    re.compile(r"<\|tool_call>call:(\w+)\{(.*?)\}<tool_call\|>", re.DOTALL),
+    re.compile(r"to=functions\.(\w+).*?<\|message\|>(.*?)(?=<\|start\|>|$)", re.DOTALL),
+)
 
 
 def tool_schemas() -> list[dict]:
@@ -189,7 +194,7 @@ def passes(item: dict, text: str, raw: str) -> bool | None:
     if kind == "ending":
         return body.endswith("That is all.") and len(body.split()) > 8
     if kind == "tool":
-        calls = _TOOL_CALL.findall(raw)
+        calls = [call for pattern in _TOOL_CALLS for call in pattern.findall(raw)]
         return (
             len(calls) == 1
             and calls[0][0] == item["gold"]["name"]
@@ -312,7 +317,8 @@ def run(
         items, backend.generate_prompts(prompts, seed, max_new_tokens), strict=True
     ):
         text = backend.tok.decode(visible, skip_special_tokens=True)
-        raw = backend.tok.decode(visible, skip_special_tokens=False)
+        # gpt-oss writes a tool call in its commentary channel, which the split keeps with the reasoning
+        raw = backend.tok.decode([*thought, *visible] if backend.final_header else visible, skip_special_tokens=False)
         records.append(
             {
                 **{k: item[k] for k in ("id", "kind", "check")},
@@ -350,7 +356,9 @@ def main() -> None:
     ]
     subset = [item for kind in KINDS for item in [i for i in items if i["kind"] == kind][: args.thinking_on_items]]
     backend = HFBackend(
-        argparse.Namespace(model=args.model, adapter=args.adapter, chat_template=None, batch_size=args.batch_size)
+        argparse.Namespace(
+            model=args.model, adapter=args.adapter, chat_template=None, batch_size=args.batch_size, thinking="on"
+        )
     )
     name = "-".join(Path(args.adapter).parts[-2:]) if args.adapter else Path(args.model).name
     tag = f"{name}-regress"  # the default run keeps this name; any other setting is spelled out after it
@@ -371,14 +379,17 @@ def main() -> None:
         "kinds": args.kinds,
         "system_prompt": args.system_prompt,
     }
-    for label, chosen, thinking in (("thinking_off", items, False), ("thinking_on", subset, True)):
+    passes_over = (("thinking_off", items, False), ("thinking_on", subset, True))
+    if backend.final_header:  # gpt-oss: its template has no thinking switch
+        passes_over = (("default_effort", items, True),)
+    for label, chosen, thinking in passes_over:
         records = run(backend, chosen, thinking, args.seed, args.max_new_tokens, args.system_prompt)
         (out_dir / f"replies_{label}.jsonl").write_text(
             "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records), encoding="utf-8", newline="\n"
         )
         summary[label] = summarize(records)
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8", newline="\n")
-    print(json.dumps({"out": str(out_dir), **{k: summary[k] for k in ("thinking_off", "thinking_on")}}, indent=1))
+    print(json.dumps({"out": str(out_dir), **{label: summary[label] for label, _, _ in passes_over}}, indent=1))
 
 
 if __name__ == "__main__":

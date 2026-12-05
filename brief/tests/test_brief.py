@@ -613,3 +613,26 @@ def test_gpt_oss_training_row_renders_as_the_eval_prompt_plus_the_sampled_reply(
     assert prompt.endswith("<|start|>assistant")
     sampled = record["reasoning"] + record["text"] + "<|return|>"
     assert tok.apply_chat_template(row["messages"], tokenize=False) == prompt + sampled
+
+
+def test_regression_reads_a_gpt_oss_tool_call_from_the_commentary_channel():
+    item = tool_items()[0]  # weather in Oslo, celsius
+    thought = "<|channel|>analysis<|message|>Need the weather tool.<|end|><|start|>assistant"
+    call = (
+        thought
+        + '<|channel|>commentary to=functions.get_weather <|constrain|>json<|message|>{"city":"Oslo","unit":"celsius"}'
+    )
+    assert passes(item, "", call) is True
+    assert (
+        passes(
+            item,
+            "",
+            call.replace(
+                "<|channel|>commentary to=functions.get_weather", " to=functions.get_weather<|channel|>commentary"
+            ),
+        )
+        is True
+    )
+    assert passes(item, "", call.replace("Oslo", "Bergen")) is False
+    assert passes(item, "", call.replace("get_weather", "set_timer")) is False
+    assert passes(item, "", thought + "<|channel|>final<|message|>It is sunny in Oslo, about 12 celsius.") is False

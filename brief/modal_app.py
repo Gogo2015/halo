@@ -72,14 +72,14 @@ serve_image = (
     .env({"HF_HOME": "/mnt/halo/hf"})
     .add_local_dir(BRIEF, "/opt/brief_eval/brief", ignore=["__pycache__", "*.pyc"])
 )
-# $1 is the model and $2 a JSON list of run_eval.py argument lists, one eval each on the one server. The server
-# is launched as Halo's compose file launches it.
+# $1 is the model, $2 a JSON list of run_eval.py argument lists, one eval each on the one server, and $3 more
+# flags for the server. The server is launched as Halo's compose file launches it.
 SERVE_SCRIPT = f"""
 exec 2>&1
 model=$1
 mkdir -p /mnt/halo/brief_eval
-vllm serve "$model" --served-model-name {SERVED_NAME} --port 8000 --dtype auto --moe-backend triton \\
-    --enable-prefix-caching --max-model-len 8192 --gpu-memory-utilization 0.9 > /tmp/vllm.log 2>&1 &
+vllm serve "$model" --served-model-name {SERVED_NAME} --port 8000 --dtype auto \\
+    --enable-prefix-caching --max-model-len 8192 --gpu-memory-utilization 0.9 $3 > /tmp/vllm.log 2>&1 &
 server=$!
 ready=0
 for _ in $(seq 240); do  # the weights take minutes to load
@@ -93,7 +93,7 @@ grep -E "vLLM API server version|moe|Model Runner" /tmp/vllm.log | head -8
 cd /opt/brief_eval && python3 -c '
 import json, subprocess, sys
 shared = ["--model", sys.argv[1], "--served-model", "{SERVED_NAME}", "--out", "/mnt/halo/brief_eval"]
-codes = [subprocess.call(["python3", "brief/run_eval.py", *argv, *shared]) for argv in json.loads(sys.argv[2])]
+codes = [subprocess.call(["python3", "brief/run_eval.py", *shared, *argv]) for argv in json.loads(sys.argv[2])]
 sys.exit(max(codes))' "$model" "$2"
 status=$?
 kill $server
@@ -275,6 +275,11 @@ def fit_committed(method: str, config: str, name: str) -> list[dict]:
     return steps
 
 
+def volume_text(path: str) -> str:
+    """A text file of the volume, read from the launching host. ``path`` is the file's path in a job."""
+    return b"".join(volume.read_file(path.removeprefix("/mnt/halo/"))).decode()
+
+
 def _report(steps: list[dict]) -> None:
     for step in steps:
         print("$", " ".join(step["cmd"]), "->", step["returncode"])
@@ -343,9 +348,20 @@ def baseline(
 
 @app.local_entrypoint()
 def regress(
-    adapter: str = "", public_items: int = 0, kinds: str = "", system_prompt: str = "", thinking_on_items: int = -1
+    adapter: str = "",
+    public_items: int = 0,
+    kinds: str = "",
+    system_prompt: str = "",
+    thinking_on_items: int = -1,
+    model: str = MODEL,
+    max_new_tokens: int = 0,
+    batch_size: int = 0,
 ) -> None:
-    argv = ["--model", MODEL, *(["--adapter", adapter] if adapter else [])]
+    argv = ["--model", model, *(["--adapter", adapter] if adapter else [])]
+    if max_new_tokens:
+        argv += ["--max-new-tokens", str(max_new_tokens)]
+    if batch_size:
+        argv += ["--batch-size", str(batch_size)]
     if public_items:
         argv += ["--public-items", str(public_items)]
     if kinds:
@@ -379,11 +395,13 @@ def served(
     max_new_tokens: int = 0,
     levels: str = "",
     families: str = "",
+    adapters: str = "",
 ) -> None:
     """``model``: a Hub ID or a full checkpoint on the volume, such as the output of ``merge``. With no
     ``settings`` the eval is the chat endpoint's with thinking off. ``settings`` runs one eval per item on the
     completions endpoint instead, each item a reasoning effort, with ``+sys`` after it to put ``system_prompt``
-    before every problem: ``low+sys,low,medium``."""
+    before every problem: ``low+sys,low,medium``. ``adapters``: comma-separated LoRA directories on the volume
+    the server loads beside the model; every setting then runs once per adapter and not on the bare model."""
     shared = ["--set", set, "--seeds", *seeds.split(","), "--batch-size", str(requests_in_flight)]
     if fresh_seed >= 0:
         shared += ["--fresh-seed", str(fresh_seed)]
@@ -410,6 +428,15 @@ def served(
             ]
             for setting in settings.split(",")
         ]
+    server_flags = "--moe-backend triton"
+    if adapters:
+        # an adapter is served under, and its run named by, its last two path parts: the run and its checkpoint
+        named = {"-".join(Path(path).parts[-2:]): path for path in adapters.split(",")}
+        ranks = max(json.loads(volume_text(f"{path}/adapter_config.json"))["r"] for path in named.values())
+        modules = " ".join(f"{name}={path}" for name, path in named.items())
+        # vLLM's Triton kernel for gpt-oss's MXFP4 experts refuses a LoRA, so the server picks its own backend
+        server_flags = f"--enable-lora --max-lora-rank {ranks} --max-loras {len(named)} --lora-modules {modules}"
+        runs = [[*run, "--served-model", name, "--name", name] for name in named for run in runs]
     sandbox = modal.Sandbox.create(
         "bash",
         "-c",
@@ -417,6 +444,7 @@ def served(
         "serve",
         model,
         json.dumps(runs),
+        server_flags,
         app=app,
         image=serve_image,
         gpu=GPU,

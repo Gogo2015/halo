@@ -325,6 +325,7 @@ def main() -> None:
     )
     ap.add_argument("--base-url", default="http://127.0.0.1:8000/v1", help="a served backend's endpoint")
     ap.add_argument("--served-model", default=None, help="model name the server answers to; --model when omitted")
+    ap.add_argument("--name", default=None, help="the run's name in --out, in place of the model's or the adapter's")
     ap.add_argument("--out", default="/tmp/brief_eval", help="directory for completions and the summary")
     args = ap.parse_args()
     if args.fresh_seed is None and (args.families or args.levels != list(LEVELS)):
@@ -341,6 +342,7 @@ def main() -> None:
     fresh = f"fresh{args.fresh_seed}" + ("_train" if args.set == "infamily_test" else "")
     # an adapter is named by its last two path parts: the run and its checkpoint
     name = "-".join(Path(args.adapter).parts[-2:]) if args.adapter else Path(args.model).name
+    name = args.name or name
     tag = "-".join(
         [name, args.set if args.fresh_seed is None else fresh, f"think_{args.thinking}", f"effort_{args.effort}"]
     )
