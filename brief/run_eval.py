@@ -25,12 +25,21 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from brief.scoring import BUDGETS, across_seeds, extract_answer, is_correct, split_completion, summarize  # noqa: E402
+from brief.scoring import (  # noqa: E402
+    BUDGETS,
+    across_seeds,
+    extract_answer,
+    is_correct,
+    split_at_final_channel,
+    split_completion,
+    summarize,
+)
 from brief.tasks import EVAL_FAMILIES, FAMILIES, LEVELS, TRAIN_FAMILIES, make_items  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 SAMPLING = {"do_sample": True, "temperature": 1.0, "top_p": 0.95, "top_k": 64}
 THOUGHT_OPEN, THOUGHT_CLOSE = "<|channel>", "<channel|>"  # Gemma 4 opens and closes its reasoning channel with these
+FINAL_HEADER = "<|channel|>final<|message|>"  # gpt-oss (harmony) opens the reply the user reads with this
 
 
 def load_items(args) -> list[dict]:
@@ -105,6 +114,12 @@ class HFBackend:
             t if isinstance(t, int) and t != self.tok.unk_token_id else None
             for t in map(self.tok.convert_tokens_to_ids, (THOUGHT_OPEN, THOUGHT_CLOSE))
         )
+        # Only a harmony tokenizer holds <|channel|> as one token. Its rows split at the final channel.
+        self.final_header = (
+            self.tok.encode(FINAL_HEADER, add_special_tokens=False) if "<|channel|>" in self.tok.get_vocab() else None
+        )
+        if self.final_header and args.thinking == "off":
+            raise SystemExit("gpt-oss always reasons and its template ignores a thinking switch: set --effort instead")
 
     def render(self, item) -> str:
         kwargs = {"enable_thinking": self.args.thinking == "on"}
@@ -140,7 +155,11 @@ class HFBackend:
                 flush=True,
             )
             for row, i in zip(out[:, enc["input_ids"].shape[1] :].tolist(), idx, strict=True):
-                results[i] = split_completion(row, self.eos_ids, self.open_id, self.close_id)
+                results[i] = (
+                    split_at_final_channel(row, self.eos_ids, self.final_header)
+                    if self.final_header
+                    else split_completion(row, self.eos_ids, self.open_id, self.close_id)
+                )
         return results
 
     def generate(self, items, seed, max_new_tokens):
@@ -148,7 +167,8 @@ class HFBackend:
         return [
             {
                 "text": self.tok.decode(visible, skip_special_tokens=True),
-                "reasoning": self.tok.decode(thought, skip_special_tokens=True),
+                # harmony reasoning keeps its channel headers, so analysis can be told from a tool call
+                "reasoning": self.tok.decode(thought, skip_special_tokens=not self.final_header),
                 "completion_tokens": len(thought) + len(visible),
                 "thinking_tokens": len(thought),
                 "truncated": truncated,

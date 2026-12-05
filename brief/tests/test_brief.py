@@ -35,8 +35,15 @@ from brief.regress import (  # noqa: E402
     passes,
     tool_items,
 )
-from brief.run_eval import SAMPLING, ServedBackend, load_items  # noqa: E402
-from brief.scoring import BUDGETS, extract_answer, is_correct, split_completion, summarize  # noqa: E402
+from brief.run_eval import FINAL_HEADER, SAMPLING, ServedBackend, load_items  # noqa: E402
+from brief.scoring import (  # noqa: E402
+    BUDGETS,
+    extract_answer,
+    is_correct,
+    split_at_final_channel,
+    split_completion,
+    summarize,
+)
 from brief.tasks import (  # noqa: E402
     EVAL_FAMILIES,
     FAMILIES,
@@ -175,6 +182,24 @@ def test_split_completion_keeps_unfinished_reasoning_out_of_the_reply():
     assert split_completion([9, 9, 1], eos, None, None) == ([], [9, 9], False)
 
 
+def test_split_at_final_channel_reads_only_the_final_channel_as_the_reply():
+    eos, final = {1, 2}, [6, 4, 8]
+    # analysis, the final header, a reply, then the end token and padding
+    assert split_at_final_channel([6, 3, 8, 5, 5, 7, 6, 4, 8, 9, 9, 1, 0], eos, final) == (
+        [6, 3, 8, 5, 5, 7, 6, 4, 8],
+        [9, 9],
+        False,
+    )
+    # analysis that runs into the cap is all reasoning, and the row is truncated
+    assert split_at_final_channel([6, 3, 8, 5, 5, 5], eos, final) == ([6, 3, 8, 5, 5, 5], [], True)
+    # a row that ends without a final channel, such as a tool call, has no reply
+    assert split_at_final_channel([6, 3, 8, 5, 2], eos, final) == ([6, 3, 8, 5], [], False)
+    # a final channel cut at the cap keeps its text and is marked truncated
+    assert split_at_final_channel([6, 4, 8, 9, 9], eos, final) == ([6, 4, 8], [9, 9], True)
+    # part of the header inside the analysis does not open the reply
+    assert split_at_final_channel([6, 4, 5, 6, 4, 8, 9, 1], eos, final) == ([6, 4, 5, 6, 4, 8], [9], False)
+
+
 def test_levels_past_the_fixed_ones_make_longer_scorable_items():
     chains = {name: FAMILIES[name] for name in ("schedule", "grid_walk", "ledger", "seq_next")}
     items = make_items(chains, 9, 2, levels=(4, 12))
@@ -308,6 +333,24 @@ def test_training_template_renders_a_row_as_the_thinking_off_prompt_plus_the_rep
     row = tok.apply_chat_template([user, {"role": "assistant", "content": reply}], tokenize=False)
     assert row == prompt + reply + "<turn|>\n"
     assert tok.apply_chat_template([user], tokenize=False, add_generation_prompt=True) == prompt
+
+
+def test_final_header_is_what_the_gpt_oss_template_writes_before_a_reply():
+    transformers = pytest.importorskip("transformers")
+    try:
+        tok = transformers.AutoTokenizer.from_pretrained("openai/gpt-oss-20b")
+    except OSError:
+        pytest.skip("the gpt-oss tokenizer is not reachable")
+    turns = [
+        {"role": "user", "content": "What is 2+2?"},
+        {"role": "assistant", "thinking": "2+2=4", "content": "Answer: 4"},
+    ]
+    row = tok.apply_chat_template(turns, tokenize=False)
+    generated = tok.encode(row.split("<|start|>assistant", 1)[1], add_special_tokens=False)
+    header = tok.encode(FINAL_HEADER, add_special_tokens=False)
+    thought, visible, truncated = split_at_final_channel(generated, {tok.eos_token_id}, header)
+    assert (tok.decode(visible), truncated) == ("Answer: 4", False)
+    assert tok.decode(thought) == "<|channel|>analysis<|message|>2+2=4<|end|><|start|>assistant" + FINAL_HEADER
 
 
 def test_regression_answers_are_read_from_ordinary_prose():

@@ -30,6 +30,8 @@ import modal
 
 GPU = os.environ.get("BRIEF_GPU", "H100")
 MODEL = "google/gemma-4-26B-A4B-it"
+# Gemma 4's own template renders no reasoning-effort line, so an effort needs Halo's. gpt-oss's own renders one.
+EFFORT_TEMPLATES = {MODEL: "jinja-templates/gemma4/gemma4-reasoning-effort.jinja"}
 BRIEF = Path(__file__).resolve().parent
 SERVED_NAME = "served"  # the name the vLLM server answers to
 
@@ -259,6 +261,7 @@ def _report(steps: list[dict]) -> None:
 
 @app.local_entrypoint()
 def baseline(
+    model: str = MODEL,
     set: str = "eval_dev",
     seeds: str = "0,1,2",
     thinking: str = "on",
@@ -276,7 +279,7 @@ def baseline(
 ) -> None:
     argv = [
         "--model",
-        MODEL,
+        model,
         "--set",
         set,
         "--seeds",
@@ -288,8 +291,8 @@ def baseline(
         "--batch-size",
         str(batch_size),
     ]
-    if effort != "none":
-        argv += ["--chat-template", "jinja-templates/gemma4/gemma4-reasoning-effort.jinja"]
+    if effort != "none" and model in EFFORT_TEMPLATES:
+        argv += ["--chat-template", EFFORT_TEMPLATES[model]]
     if limit:
         argv += ["--limit", str(limit)]
     if max_new_tokens:

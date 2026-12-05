@@ -28,6 +28,21 @@ def split_completion(
     return body[:cut], body[cut:], end is None
 
 
+def split_at_final_channel(
+    ids: list[int], eos_ids: set[int], final_header: list[int]
+) -> tuple[list[int], list[int], bool]:
+    """One generated harmony row (gpt-oss) as ``(reasoning ids, visible ids, truncated)``. The row ends before
+    its first end token, and is truncated when it has none. Everything through the last ``final_header``, the
+    token sequence that opens the final channel, is reasoning: the analysis channel and the headers around it.
+    A row with no such header never reached its answer and is all reasoning."""
+    end = next((k for k, t in enumerate(ids) if t in eos_ids), None)
+    body = ids if end is None else ids[:end]
+    width = len(final_header)
+    starts = [k for k in range(len(body) - width + 1) if body[k : k + width] == final_header]
+    cut = starts[-1] + width if starts else len(body)
+    return body[:cut], body[cut:], end is None
+
+
 def extract_answer(text: str) -> str | None:
     """The value on the last ``Answer:`` line of the visible reply, or None when there is no such line or the
     last one holds no value (a reply cut right after ``Answer:``)."""
