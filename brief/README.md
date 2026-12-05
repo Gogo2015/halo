@@ -14,7 +14,7 @@ and 0.426, with accuracy 0.935 and 0.941, and the best the base model does with 
 0.649. Offline GRPO on the same replies scores 0.733 through vLLM with accuracy 0.899: shorter, and less
 accurate than SFT by 3.6 points. On 200 GSM8K and 200 MMLU questions the tuned model passes as often as the
 base model on the replies that finish, in 31% to 42% of the tokens. A clean clone retrains the adapter to the
-same bytes.
+same bytes. `competition/submission.yaml` and `competition/SUBMISSION.md` are filled in from these numbers.
 
 The eval, its problem generators and the tools here are the ones of my `ft-gemma` entry (branch `work`), and
 that entry's configs, training sets and results are still in this folder. Everything named `gptoss-*` or
@@ -75,7 +75,7 @@ Is there anything to gain? 48 evenly spaced `eval_dev` items, sampling seed 0, t
 
 At the default effort 470 of the 531 tokens are reasoning. The best setting a caller can reach with no
 training is low effort with the terse prompt, and it is less accurate than the default, 0.896 against 0.958:
-5 of its 48 replies were a tool call or a commentary channel with no answer.
+5 of its 48 replies were wrong, 2 of them a tool call or a commentary channel with no answer.
 
 ## Base model on eval_dev
 
@@ -115,8 +115,9 @@ its length.
 | effort medium | levels 5 to 8 | 0.652 | 0.331 | 1,362 |
 | effort medium, terse | levels 5 to 8 | 0.745 | 0.168 | 1,009 |
 
-10,353 of the 12,960 replies are correct. 1,258 are off-format: cut at the cap, a tool call, a commentary
-channel or a second analysis channel. Those count as wrong and never become a training reply.
+10,718 of the 12,960 replies hold the right answer. 1,258 replies are off-format: cut at the cap, a tool call,
+a commentary channel or a second analysis channel. Those count as wrong and never become a training reply,
+which leaves 10,353 correct replies.
 
 ```bash
 modal run brief/modal_app.py::served --model openai/gpt-oss-20b --set infamily_test --fresh-seed 4004 \
@@ -133,7 +134,9 @@ same sampled replies, with the system prompt and the effort setting removed from
 what the eval sends at the default effort.
 
 - **SFT, the baseline.** One reply per problem: the shortest correct one from a setting that got the problem
-  right on all three samples (`build_train.py --selection reliable`), at most 1,024 tokens. The model learns to
+  right on every sample of at most 1,024 tokens (`build_train.py --selection reliable --max-tokens 1024`). The
+  length filter runs before the reliability check, so a wrong or cut sample past 1,024 tokens does not rule its
+  setting out: 32 of the 949 v3 rows come from such a setting. The model learns to
   write that reply.
 - **Offline GRPO, the one change.** Every finished, on-format reply of a problem, right or wrong, with a
   reward. Halo's `OfflineGRPOTrainer` ranks the replies of one problem against each other and pushes the model
@@ -342,7 +345,7 @@ All models through vLLM, same items and seeds:
 | base | default | 0.426 (0.004) | 0.941 (0.008) | 607 |
 | base | default effort, terse prompt | 0.517 (0.004) | 0.963 (0.008) | 415 |
 | base | effort low | 0.573 (0.003) | 0.947 (0.011) | 291 |
-| base | effort low, terse prompt | 0.649 (0.008) | 0.912 (0.010) | 207 |
+| base | effort low, terse prompt | 0.649 (0.008) | 0.913 (0.010) | 207 |
 | SFT v1, epoch 2 | default | 0.638 (0.005) | 0.929 (0.011) | 255 |
 | SFT v3, epoch 2 | default | 0.710 (0.004) | 0.935 (0.009) | 213 |
 | GRPO v3, step 200 | default | 0.721 (0.012) | 0.904 (0.020) | 150 |
@@ -353,7 +356,7 @@ Correct within each budget, mean over the seeds:
 | Model | Setting | 64 | 128 | 256 | 512 | 1,024 | 2,048 |
 |---|---|---|---|---|---|---|---|
 | base | default | 0.000 | 0.010 | 0.199 | 0.560 | 0.844 | 0.941 |
-| base | effort low, terse prompt | 0.065 | 0.388 | 0.766 | 0.860 | 0.902 | 0.912 |
+| base | effort low, terse prompt | 0.065 | 0.388 | 0.766 | 0.860 | 0.902 | 0.913 |
 | SFT v3, epoch 2 | default | 0.207 | 0.576 | 0.787 | 0.849 | 0.906 | 0.935 |
 | GRPO v3, step 500 | default | 0.205 | 0.662 | 0.842 | 0.890 | 0.899 | 0.899 |
 
@@ -364,10 +367,10 @@ Differences per item, averaged over the seeds, with a 95% interval from 10,000 r
 | Difference, through vLLM | budget_avg_acc | correct within 2,048 |
 |---|---|---|
 | SFT v3 minus base at the default | +0.284 (+0.269 to +0.299) | -0.006 (-0.025 to +0.013) |
-| SFT v3 minus base, default effort, terse prompt | +0.193 (+0.179 to +0.207) | -0.029 (-0.045 to -0.013) |
+| SFT v3 minus base, default effort, terse prompt | +0.193 (+0.178 to +0.207) | -0.028 (-0.045 to -0.013) |
 | SFT v3 minus base at effort low | +0.137 (+0.121 to +0.153) | -0.013 (-0.028 to +0.002) |
 | SFT v3 minus base at effort low, terse prompt | +0.061 (+0.046 to +0.076) | +0.022 (+0.005 to +0.040) |
-| SFT v3 minus SFT v1 | +0.072 (+0.060 to +0.085) | +0.006 (-0.010 to +0.021) |
+| SFT v3 minus SFT v1 | +0.072 (+0.059 to +0.085) | +0.006 (-0.010 to +0.021) |
 | GRPO v3 step 200 minus SFT v3 | +0.011 (-0.003 to +0.026) | -0.031 (-0.049 to -0.012) |
 | GRPO v3 step 500 minus SFT v3 | +0.023 (+0.008 to +0.037) | -0.036 (-0.056 to -0.017) |
 | GRPO v3 step 500 minus base at the default | +0.307 (+0.291 to +0.323) | -0.042 (-0.062 to -0.023) |
@@ -430,8 +433,8 @@ requests with five tools on offer. One sampling seed, default effort, cap 1,024 
 Per question, tuned minus base: +0.050 (+0.010 to +0.090) passes and -227 tokens on math, +0.075 (0.000 to
 +0.150) and -302 tokens on knowledge, -0.042 (-0.125 to +0.042) and -211 tokens on the format instructions.
 
-The gain on math and knowledge is the cap, not knowledge: a cut reply fails, and the base model is cut on 11
-math and 22 knowledge questions. On the replies that finished, the two pass at the same rate: 0.894 and 0.895
+The gain on math and knowledge is the cap, not knowledge: a cut reply nearly always fails, and the base model is cut on 11
+math and 22 knowledge questions (2 of the 22 passed). On the replies that finished, the two pass at the same rate: 0.894 and 0.895
 on math, 0.730 and 0.739 on knowledge. So on questions unlike the training problems the adapter leaves what
 the model gets right where it was and answers in 31% to 42% of the tokens.
 
@@ -467,6 +470,35 @@ The two runs did not use the same Halo code. The first ran through `modal_app.py
 Halo 1.3.0 the image holds. The clean run mounts the whole clone, so it runs the clone's `halo/`, the
 competition branch. That code closes a gpt-oss analysis span itself, and the image's does not (see "The two
 arms"). With `eos_token: "<|end|>"` in the config both train the same 604,839 tokens.
+
+Both runs were on 2026-12-05. The chat template writes the current date into the system message of every
+rendered row, so a run on another day trains on rows that differ in that one line, and its adapter file will
+not have this SHA-256. I have not measured how far its scores move.
+
+## The one command of the manifest, 2026-12-05
+
+`run.command` in `competition/submission.yaml` has to run on this branch and on the base commit, where `brief/`
+does not exist, and finish in a few minutes. It scores 48 evenly spaced `eval_test` items at sampling seed 0
+with at most 1,025 new tokens. On this branch it scores the adapter. On the base commit it first downloads
+`brief/` from the public fork's archive of commit e2ad0b7e into `/tmp/brief_harness`, then scores the base
+model with no adapter, on the base commit's own Halo.
+
+Each side ran from a fresh clone mounted at `/workspace` in the unmodified image, one H100, the model already
+cached:
+
+| Side | budget_avg_acc | correct within 1,024 | mean tokens | seconds |
+|---|---|---|---|---|
+| base commit db5cca3f, base model | 0.441 | 0.875 | 465.9 | 247 |
+| this branch at e2ad0b7e, adapter | 0.7222 | 0.9375 | 211.8 | 246 |
+
+Neither run left a file in its clone. The cap of 1,025 keeps the base model's side to four minutes, and it
+counts a reply past 1,024 tokens as wrong, so the base model's 0.875 here is lower than its 0.951 on the full
+eval. The slice is a check that the command runs and shows the gap. The measurement is the full eval above.
+
+The two runs could not use the public addresses: the public fork does not hold the commit yet and the adapter
+is not on the Hub yet. The adapter was read from a directory and the archive from a file made with
+`git archive`, through the same code path. The command has to be run once more after both are public. The
+download of the model, about 14 GB, was not timed.
 
 ## Found on the way
 
