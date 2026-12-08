@@ -80,7 +80,7 @@ def supports_padded_causal_lm_unpad(model_config, model_class: type | None) -> b
     if resolve_head_transform_spec(model_class).transform(model_config) != IDENTITY_HEAD_TRANSFORM:
         return False
     params = inspect.signature(model_class.forward).parameters
-    return _REQUIRED_FORWARD_PARAMS <= params.keys()
+    return params.keys() >= _REQUIRED_FORWARD_PARAMS
 
 
 def _can_unpad_call(
