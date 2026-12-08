@@ -189,7 +189,7 @@ def generate_kv_tx(seed: int, ood: bool = False) -> LogItem:
         "- SAVEPOINT marks a position in that transaction's buffer; ROLLBACK_SP discards writes in that transaction after that savepoint.\n"
         "- ABORT discards all buffered writes of that transaction.\n"
         "- On COMMIT, surviving buffered writes apply in order to the committed state (ADD on a NULL/deleted key stays NULL).\n\n"
-        f"Log:\n" + "\n".join(lines) + "\n\n"
+        "Log:\n" + "\n".join(lines) + "\n\n"
         f"Question: What is the final committed value of `{target_key}` (integer or NULL)?\n"
         "End your response with exactly one line: Final answer: <value>"
     )

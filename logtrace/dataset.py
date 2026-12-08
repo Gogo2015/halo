@@ -164,6 +164,7 @@ def build_replay_sft_rows(*, gsm8k_n: int = 320, arc_n: int = 160) -> list[dict]
 
 def export_all_splits(out_dir: Path, *, gsm8k_replay: int = 320, arc_replay: int = 160) -> dict:
     import random  # noqa: PLC0415
+
     from datasets import Dataset  # noqa: PLC0415
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -226,7 +227,7 @@ def main() -> None:
     parser.add_argument("--gsm8k-replay", type=int, default=320)
     parser.add_argument("--arc-replay", type=int, default=160)
     args = parser.parse_args()
-    print(json.dumps(export_all_splits(args.out_dir, gsm8k_replay=args.gsm8k_replay, arc_replay=args.arc_replay), indent=2))
+    print(json.dumps(export_all_splits(args.out_dir, gsm8k_replay=args.gsm8k_replay, arc_replay=args.arc_replay), indent=2))  # noqa: T201
 
 
 if __name__ == "__main__":

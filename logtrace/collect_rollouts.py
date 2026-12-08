@@ -226,7 +226,7 @@ def main() -> None:
         },
     }
     args.out.with_suffix(".summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
-    print(json.dumps(summary, indent=2), flush=True)
+    print(json.dumps(summary, indent=2), flush=True)  # noqa: T201
 
 
 if __name__ == "__main__":

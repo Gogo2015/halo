@@ -121,7 +121,7 @@ class HFBackend:
             with torch.inference_mode():
                 out = self.model.generate(**enc, **gen_kwargs)
             prompt_w = enc["input_ids"].shape[1]
-            print(
+            print(  # noqa: T201
                 f"seed {seed} rows {start + len(chunk)}/{len(items)}: {out.shape[1] - prompt_w} steps in {time.time() - t0:.1f}s",
                 file=sys.stderr,
                 flush=True,
@@ -257,7 +257,7 @@ def main() -> None:
             for seed_key, recs in all_records.items():
                 for rec in recs:
                     fh.write(json.dumps({"seed": int(seed_key), **rec}) + "\n")
-    print(json.dumps(result, indent=2))
+    print(json.dumps(result, indent=2))  # noqa: T201
 
 
 if __name__ == "__main__":
