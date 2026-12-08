@@ -8,6 +8,7 @@ from collections.abc import Mapping
 import pyarrow as pa
 import pyarrow.parquet as pq
 from datasets import Dataset, DatasetDict, concatenate_datasets, load_dataset, load_from_disk
+from datasets.table import InMemoryTable
 
 from halo.data.pipeline.coordinated_map import datasets_cache_dir, run_load_rank_first
 from halo.data.pipeline.map_cache_key import stamp_cache_key
@@ -93,8 +94,17 @@ def load_dataset_from_source(path: str) -> Dataset | DatasetDict:
             logger.info(f"Loading dataset from local {'file' if builder else 'path'}: {key}")
         try:
             if builder == "parquet" and os.path.isfile(key):
-                # Direct PyArrow read avoids copying a local Parquet file into an intermediate Arrow cache on disk.
-                return DatasetDict({"train": Dataset(pq.read_table(key))})
+                # Direct PyArrow read avoids copying a local Parquet file into an intermediate Arrow cache on disk,
+                # and an explicit fingerprint skips re-hashing the full in-memory Arrow table inside Dataset.__init__.
+                table = pq.read_table(key)
+                st = os.stat(key)
+                with open(key, "rb") as fh:
+                    head = fh.read(4096)
+                fp = hashlib.md5(
+                    f"parquet:{os.path.abspath(key)}:{st.st_size}:{st.st_mtime_ns}:{table.num_rows}:{table.schema}".encode()
+                    + head
+                ).hexdigest()
+                return DatasetDict({"train": Dataset(InMemoryTable(table), fingerprint=fp)})
             if builder is not None:
                 return load_dataset(builder, data_files=key, keep_in_memory=False)
             return load_from_disk(key, keep_in_memory=False)
