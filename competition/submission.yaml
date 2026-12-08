@@ -110,7 +110,8 @@ partner:
 # ------------------------------------------------------------------------------------------------------------
 
 final_review: true
-trajectories: []
+trajectories:
+  - "https://huggingface.co/datasets/Gogo2015/halo-opthf-ftmeta-trajectories"
 builds_on: []
 writeup: "https://huggingface.co/spaces/Gogo2015/halo-opt-hf"
 artifacts:
