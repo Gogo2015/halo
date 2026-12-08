@@ -160,13 +160,39 @@ def _fused_gated_rms_norm_class(original: type) -> type:
     return _rebrand(_FusedGatedRMSNorm, original, "gated_rms_norm")
 
 
+# Below this token count per call, Triton Python launch overhead across dozens of layers outweighs the memory
+# bandwidth saved over native ATen ops for RoPE and GLU.
+_TRITON_TOKEN_THRESHOLD = 1024
+
+
+def _adaptive_rotary_pos_emb(original_rope: Callable) -> Callable:
+    """Use Liger's Triton rotary kernel once a batch holds enough tokens to amortize Triton's Python launch overhead;
+    run the family's native ATen rotary below that threshold."""
+    if getattr(original_rope, _PATCHED_MARKER, None) == "rope":
+        return original_rope
+
+    @functools.wraps(original_rope)
+    def apply_rotary_pos_emb(q, k, cos, sin, position_ids=None, unsqueeze_dim=1):
+        tokens = q.shape[0] * (q.shape[2] if unsqueeze_dim == 1 else q.shape[1])
+        if tokens < _TRITON_TOKEN_THRESHOLD:
+            return original_rope(q, k, cos, sin, position_ids=position_ids, unsqueeze_dim=unsqueeze_dim)
+        return liger_rotary_pos_emb(q, k, cos, sin, position_ids=position_ids, unsqueeze_dim=unsqueeze_dim)
+
+    setattr(apply_rotary_pos_emb, _PATCHED_MARKER, "rope")
+    return apply_rotary_pos_emb
+
+
 def _glu_flag_on(flags: dict) -> bool:
     return any(flags.get(name) for name in GLU_FLAGS)
 
 
 def _fused_glu_forward(self, x: torch.Tensor) -> torch.Tensor:
-    """`down(act(gate(x)) * up(x))` with the activation and multiply in one kernel."""
-    return self.down_proj(getattr(self, _GLU_MUL_ATTR)(self.gate_proj(x), self.up_proj(x)))
+    """`down(act(gate(x)) * up(x))`, skipping Triton launch overhead on small launch-bound batches."""
+    gate = self.gate_proj(x)
+    up = self.up_proj(x)
+    if x.numel() < _TRITON_TOKEN_THRESHOLD * x.shape[-1]:
+        return self.down_proj(self.act_fn(gate) * up)
+    return self.down_proj(getattr(self, _GLU_MUL_ATTR)(gate, up))
 
 
 def _fused_glu_mlp_class(original: type) -> type:
@@ -208,9 +234,9 @@ def apply_fused_modules(module: ModuleType, spec: LigerFamilySpec, flags: dict) 
                 setattr(module, name, _fused_glu_mlp_class(original))
         patched.append(f"GLU({', '.join(spec.glu_mlp)})")
 
-    # Only where the spec declares the rotary is Liger's; under delegation the role is upstream's.
+    # Only where the spec declares the rotary is Liger's; under delegation the role is upstream's unless withheld.
     if flags.get("rope") and spec.rope:
-        module.apply_rotary_pos_emb = liger_rotary_pos_emb
+        module.apply_rotary_pos_emb = _adaptive_rotary_pos_emb(module.apply_rotary_pos_emb)
         patched.append("RoPE")
 
     if flags.get("fused_linear_cross_entropy") and spec.causal_lm:

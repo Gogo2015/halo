@@ -330,13 +330,55 @@ def _tensors_per_launch(device: torch.device) -> int:
     return 1
 
 
-def _fused_adam_bf16_step(updates: Sequence[_FusedUpdate], grad_scale: Tensor | None, skip: Tensor | None) -> None:
+def _stage_launch_tables(
+    index: Tensor,
+    hparams: Tensor,
+    device: torch.device,
+    staging: dict[tuple[torch.device, int, int], tuple[list[tuple[Tensor, Tensor]], Tensor, Tensor]] | None,
+    slot_index: int,
+    parity: int,
+) -> tuple[Tensor, Tensor]:
+    """Copy host launch tables onto ``device`` using reusable double-buffered pinned staging on CUDA so steady-state
+    steps incur no per-step ``cudaHostAlloc``/``cudaHostFree`` stalls."""
+    if staging is None or device.type != "cuda":
+        return index.pin_memory().to(device, non_blocking=True), hparams.pin_memory().to(device, non_blocking=True)
+    key = (device, slot_index, index.size(1))
+    entry = staging.get(key)
+    if entry is None:
+        host_pair = [
+            (
+                torch.empty(index.shape, dtype=index.dtype, pin_memory=True),
+                torch.empty(hparams.shape, dtype=hparams.dtype, pin_memory=True),
+            )
+            for _ in range(2)
+        ]
+        dev_index = torch.empty(index.shape, dtype=index.dtype, device=device)
+        dev_hparams = torch.empty(hparams.shape, dtype=hparams.dtype, device=device)
+        entry = (host_pair, dev_index, dev_hparams)
+        staging[key] = entry
+    host_pair, dev_index, dev_hparams = entry
+    host_index, host_hparams = host_pair[parity]
+    host_index.copy_(index)
+    host_hparams.copy_(hparams)
+    dev_index.copy_(host_index, non_blocking=True)
+    dev_hparams.copy_(host_hparams, non_blocking=True)
+    return dev_index, dev_hparams
+
+
+def _fused_adam_bf16_step(
+    updates: Sequence[_FusedUpdate],
+    grad_scale: Tensor | None,
+    skip: Tensor | None,
+    *,
+    staging: dict[tuple[torch.device, int, int], tuple[list[tuple[Tensor, Tensor]], Tensor, Tensor]] | None = None,
+    slot_index: int = 0,
+    parity: int = 0,
+) -> None:
     """Step non-empty ``updates``, at most :func:`_tensors_per_launch` sharing a group key, in one kernel launch."""
     index, hparams, num_programs = _launch_tables(updates)
     device = updates[0].tensors[0].device
     # A pageable copy would synchronize the stream at the step's head.
-    index = index.pin_memory().to(device, non_blocking=True)
-    hparams = hparams.pin_memory().to(device, non_blocking=True)
+    index, hparams = _stage_launch_tables(index, hparams, device, staging, slot_index, parity)
     _launch_fused(updates, index, hparams, num_programs, grad_scale, skip, _tensors_per_launch(device))
 
 
@@ -412,6 +454,8 @@ class AdamWBF16(DeviceStepSkipMixin, torch.optim.Optimizer):
         require_param_names(self.param_groups, type(self).__name__)
         self._use_triton = use_triton
         self._grad_scale: Tensor | None = None
+        self._launch_staging: dict[tuple[torch.device, int, int], tuple[list[tuple[Tensor, Tensor]], Tensor, Tensor]] = {}
+        self._step_gen = 0
 
     def defer_grad_scale(self, scale: Tensor) -> None:
         """Multiply every gradient by ``scale`` (a device fp32 scalar) once, inside the next :meth:`step`. Each is
@@ -436,6 +480,9 @@ class AdamWBF16(DeviceStepSkipMixin, torch.optim.Optimizer):
         # A full launch goes out at once, so the GPU starts on it while the host builds the rest.
         pending: dict[tuple, list[_FusedUpdate]] = defaultdict(list)
         fused_params = []
+        parity = self._step_gen & 1
+        self._step_gen += 1
+        launch_slot = 0
         for group in self.param_groups:
             # They carry the group's hyperparameters, so they live per group (and dtype).
             flagged_operands: dict[torch.dtype, tuple[Tensor, ...]] = {}
@@ -458,7 +505,15 @@ class AdamWBF16(DeviceStepSkipMixin, torch.optim.Optimizer):
                     launch = pending[update.group_key]
                     launch.append(update)
                     if len(launch) == _tensors_per_launch(update.tensors[0].device):
-                        _fused_adam_bf16_step(launch, grad_scale, skip)
+                        _fused_adam_bf16_step(
+                            launch,
+                            grad_scale,
+                            skip,
+                            staging=self._launch_staging,
+                            slot_index=launch_slot,
+                            parity=parity,
+                        )
+                        launch_slot += 1
                         launch.clear()
                     continue
                 beta1, beta2, step_size, bc2_sqrt, eps, wd_factor = _step_hparams(group, state["step"])
@@ -504,7 +559,15 @@ class AdamWBF16(DeviceStepSkipMixin, torch.optim.Optimizer):
 
         for launch in pending.values():
             if launch:
-                _fused_adam_bf16_step(launch, grad_scale, skip)
+                _fused_adam_bf16_step(
+                    launch,
+                    grad_scale,
+                    skip,
+                    staging=self._launch_staging,
+                    slot_index=launch_slot,
+                    parity=parity,
+                )
+                launch_slot += 1
         if fused_params:
             torch.autograd.graph.increment_version(fused_params)
         return loss

@@ -5,10 +5,10 @@ from __future__ import annotations
 
 import functools
 import inspect
-import itertools
 import logging
 
 import torch
+import torch.nn.functional as F
 from transformers import AutoModelForCausalLM
 from transformers.modeling_outputs import CausalLMOutputWithPast
 
@@ -162,7 +162,8 @@ def _build_unpad_forward(original_forward):
 
         batch_size, seq_len = input_ids.shape
         mask_bool = attention_mask.bool()
-        seqlens_list = mask_bool.sum(dim=-1, dtype=torch.int32).tolist()
+        seqlens_gpu = mask_bool.sum(dim=-1, dtype=torch.int32)
+        seqlens_list = seqlens_gpu.tolist()
         if min(seqlens_list) == 0:
             return original_forward(self, *args, **kwargs)
 
@@ -173,10 +174,11 @@ def _build_unpad_forward(original_forward):
         if has_output_hidden_states:
             backbone_kwargs["output_hidden_states"] = False
 
+        cu_seqlens = F.pad(seqlens_gpu.cumsum(0, dtype=torch.int32), (1, 0))
+
         # One full row with no padding skips gather/scatter while pinning varlen bounds once to avoid per-layer
         # packed-sequence probes inside transformers' flash attention path.
         if batch_size == 1 and seqlens_list[0] == seq_len:
-            cu_seqlens = torch.tensor([0, seq_len], dtype=torch.int32, device=input_ids.device)
             outputs = self.model(
                 input_ids=input_ids,
                 attention_mask=None,
@@ -193,9 +195,6 @@ def _build_unpad_forward(original_forward):
                 hidden = hidden[:, -keep:, :]
             return CausalLMOutputWithPast(logits=self.lm_head(hidden))
 
-        cu_seqlens = torch.tensor(
-            [0, *itertools.accumulate(seqlens_list)], dtype=torch.int32, device=input_ids.device
-        )
         max_len = max(seqlens_list)
         indices = torch.nonzero(mask_bool.reshape(-1), as_tuple=False).flatten()
         flat_input_ids = input_ids.reshape(-1).index_select(0, indices).unsqueeze(0)
