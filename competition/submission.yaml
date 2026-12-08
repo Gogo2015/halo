@@ -112,7 +112,7 @@ partner:
 final_review: false
 trajectories: []
 builds_on: []
-writeup: ""
+writeup: "https://huggingface.co/spaces/Gogo2015/halo-opt-hf"
 artifacts:
   - "competition/artifacts/opt-hf/result.json"
   - "competition/artifacts/opt-hf/report.txt"
