@@ -102,6 +102,11 @@ def _flash_build_imports(attn_impl: str) -> bool:
     return True
 
 
+def is_flash_build_available(attn_impl: str) -> bool:
+    """Whether an installed build exposes ``attn_impl``'s varlen kernel."""
+    return _flash_build_imports(attn_impl)
+
+
 def preferred_flash_impl(*, allow_fa4: bool = True) -> str:
     """By GPU architecture alone; whether its build imports is each caller's own probe."""
     if allow_fa4 and is_blackwell_gpu():

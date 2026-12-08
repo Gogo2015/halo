@@ -48,6 +48,15 @@ from halo.model_loading.parallel.loader import resolve_policy_attn_implementatio
 from halo.model_loading.parallel.model_source import probe_checkpoint
 from halo.model_loading.parallel.peft_setup import configure_adapter_training, wraps_in_peft_model
 from halo.models.attention.gpt_oss_sinks import SinksPolicy
+from halo.models.attention.selection import (
+    declares_attention_backends,
+    declares_flash_attention,
+    has_attention_logit_softcap,
+    has_head_dim_beyond_flash,
+    is_flash_build_available,
+    preferred_flash_impl,
+    remote_code_flash_loses_window,
+)
 from halo.runtime.collectives import barrier
 from halo.trainers.grpo.offline.offline_rules import (
     forwards_rows_alone,
@@ -127,6 +136,32 @@ def _reject_image_batches_cut_per_row(
     reject_image_batches_cut_per_row(offline_grpo_config, checkpoint_config, planned_attn)
 
 
+def _hopper_padded_flash_attn_default(
+    model_config: ModelArguments, *, sinks_reset: bool, context_parallel: bool, requested_attn: str | None
+) -> str | None:
+    """On Hopper, cuDNN SDPA is off due to pytorch/pytorch#196678, so unpinned padded batches under ``sdpa`` fall back
+    to Ampere mem-efficient attention. Hand flash-capable text models back to the loader's native FA3 default."""
+    if requested_attn != "sdpa" or model_config.attn_implementation or context_parallel or not sinks_reset:
+        return requested_attn
+    if preferred_flash_impl() != "flash_attention_3" or not is_flash_build_available("flash_attention_3"):
+        return requested_attn
+    checkpoint_config, _ = probe_checkpoint(
+        model_config.model_name_or_path,
+        revision=model_config.model_revision,
+        trust_remote_code=model_config.trust_remote_code,
+    )
+    if checkpoint_config is None or not declares_attention_backends(checkpoint_config):
+        return requested_attn
+    if (
+        not declares_flash_attention(checkpoint_config)
+        or has_attention_logit_softcap(checkpoint_config)
+        or has_head_dim_beyond_flash(checkpoint_config)
+        or remote_code_flash_loses_window(checkpoint_config)
+    ):
+        return requested_attn
+    return None
+
+
 def main():
     args, offline_grpo_config, model_config, dist_args = parse_script_args(
         OfflineGRPOScriptArguments, OfflineGRPOConfig, ModelArguments, ParallelismArguments
@@ -184,6 +219,13 @@ def main():
     requested_attn = default_padded_attn_implementation(
         model_config, sinks_reset=args.reset_sinks, context_parallel=parallelism_config.is_cp_mode
     )
+    if not is_vlm:
+        requested_attn = _hopper_padded_flash_attn_default(
+            model_config,
+            sinks_reset=args.reset_sinks,
+            context_parallel=parallelism_config.is_cp_mode,
+            requested_attn=requested_attn,
+        )
     if is_vlm:
         _reject_image_batches_cut_per_row(
             args, offline_grpo_config, model_config, dist_args, parallelism_config, requested_attn

@@ -32,6 +32,7 @@ from halo.models.attention.backend_setup import (
 from halo.models.attention.dsa_indexer import patch_glm5_next_indexer
 from halo.models.attention.gpt_oss_sinks import SinksPolicy, apply_sinks_policy
 from halo.models.attention.masked_matmul import dsa_matmul_enabled, install_glm5_next_masked_matmul
+from halo.models.attention.padded_unpad import install_padded_causal_lm_unpad
 from halo.models.attention.prefix_lm import apply_prefix_lm_causal_decoder
 from halo.models.attention.sdpa_flex_sliding import resolve_flex_sliding_attn_implementation
 from halo.models.attention.selection import (
@@ -187,6 +188,7 @@ def apply_family_patches(model_config, attn_implementation: str | None) -> str |
     # again in the checkpoint recompute.
     if is_flash_attn_implementation(attn_implementation):
         patch_transformers_flash_unpad_memo()
+        install_padded_causal_lm_unpad(model_config, attn_implementation)
     # Load recording for the native balancing buffer, the GC refusal, and the packed-document plumbing
     # its model forward lacks (it never passes position_ids down to attention or the CCA convs).
     if model_type_matches(model_config, "zaya"):

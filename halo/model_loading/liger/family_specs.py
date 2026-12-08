@@ -234,6 +234,16 @@ LIGER_FAMILY_SPECS: tuple[LigerFamilySpec, ...] = (
         causal_lm=("Qwen4ExpForCausalLM",),
         router_aux_loss_in_head=True,
     ),
+    # Qwen3 dense: upstream owns every role but the norms, which take torch's fused kernel in the llama mode
+    # (cheaper to launch and run per call than Triton LigerRMSNorm across 4 norms per layer).
+    LigerFamilySpec(
+        model_types=("qwen3",),
+        modeling_module="transformers.models.qwen3.modeling_qwen3",
+        rms_norm=("Qwen3RMSNorm",),
+        rms_norm_kernel="native",
+        delegates_to_upstream=True,
+        upstream_off=("rms_norm",),
+    ),
     # Qwen3 MoE: upstream owns every role but the norms, which take torch's fused kernel in the llama mode
     # (a launch-bound kernel at these shapes, cheaper per call than LigerRMSNorm).
     LigerFamilySpec(
