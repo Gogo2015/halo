@@ -35,14 +35,13 @@ _REQUIRED_FORWARD_PARAMS = frozenset(
         "input_ids",
         "attention_mask",
         "position_ids",
-        "past_key_values",
         "inputs_embeds",
         "labels",
         "use_cache",
         "logits_to_keep",
     }
 )
-_BLOCKING_KWARGS = frozenset({"cu_seq_lens_q", "cu_seq_lens_k", "token_type_ids", "cache_position"})
+_BLOCKING_KWARGS = frozenset({"cu_seq_lens_q", "cu_seq_lens_k", "token_type_ids", "cache_position", "shift_labels"})
 
 
 class _ScatterLogits(torch.autograd.Function):
@@ -140,12 +139,18 @@ def _build_unpad_forward(original_forward):
         output_attentions = arguments.get("output_attentions", extra_kwargs.get("output_attentions", False))
         output_hidden_states = arguments.get("output_hidden_states", extra_kwargs.get("output_hidden_states", False))
 
+        cache_obj = (
+            arguments.get("past_key_values")
+            if arguments.get("past_key_values") is not None
+            else arguments.get("cache", extra_kwargs.get("past_key_values", extra_kwargs.get("cache")))
+        )
+
         if not _can_unpad_call(
             self,
             input_ids=input_ids,
             attention_mask=attention_mask,
             inputs_embeds=arguments["inputs_embeds"],
-            past_key_values=arguments["past_key_values"],
+            past_key_values=cache_obj,
             labels=arguments["labels"],
             use_cache=arguments["use_cache"],
             logits_to_keep=logits_to_keep,
