@@ -22,8 +22,9 @@ from datasets import Dataset, DatasetDict, LargeList, List, load_from_disk
 from datasets import Image as ImageFeature
 from datasets import fingerprint as hf_fingerprint
 from multiprocess.reduction import ForkingPickler
-from trl.data_utils import _pack_bfd, _pack_wrapped
+from trl.data_utils import _pack_wrapped
 
+from halo.data.pipeline.fast_text_pack import fast_pack_bfd
 from halo.data.pipeline.map_cache_key import (
     map_cache_file_name,
     packed_cache_file_name,
@@ -72,8 +73,8 @@ def _pack_wrapped_with_document_lengths(examples: pa.Table, seq_length: int) -> 
 
 
 _TRL_PACKERS = {
-    "bfd": functools.partial(_pack_bfd, on_seq_length_overflow="truncate"),
-    "bfd_split": functools.partial(_pack_bfd, on_seq_length_overflow="split"),
+    "bfd": functools.partial(fast_pack_bfd, on_seq_length_overflow="truncate"),
+    "bfd_split": functools.partial(fast_pack_bfd, on_seq_length_overflow="split"),
     "wrapped": _pack_wrapped_with_document_lengths,
 }
 
