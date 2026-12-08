@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 430" role="img" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13">
-<title>Correct within a token budget, eval_test, gpt-oss-20b</title>
+<title>gpt-oss-20b on eval_test (3 seeds, default effort)</title>
 <rect width="760" height="430" fill="#ffffff"/>
-<text x="56" y="26" fill="#191919" font-size="16" font-weight="600">Correct within a token budget, eval_test, gpt-oss-20b</text>
+<text x="56" y="26" fill="#191919" font-size="16" font-weight="600">gpt-oss-20b on eval_test (3 seeds, default effort)</text>
 <text x="56" y="46" fill="#666666">Share of items answered correctly within the token budget</text>
 <line x1="56" x2="510" y1="378.0" y2="378.0" stroke="#c2c2c2"/>
 <text x="48" y="382.0" fill="#666666" text-anchor="end">0.00</text>
@@ -20,40 +20,40 @@
 <text x="419.2" y="398" fill="#666666" text-anchor="middle">1,024</text>
 <text x="510.0" y="398" fill="#666666" text-anchor="middle">2,048</text>
 <text x="283.0" y="422" fill="#666666" text-anchor="middle">token budget B (completion tokens, reasoning included)</text>
-<polyline points="56.0,313.0 146.8,197.2 237.6,130.9 328.4,111.3 419.2,93.4 510.0,84.5" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round"/>
-<circle cx="56.0" cy="313.0" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>SFT, no prompt, B = 64: 0.207</title></circle>
-<circle cx="146.8" cy="197.2" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>SFT, no prompt, B = 128: 0.576</title></circle>
-<circle cx="237.6" cy="130.9" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>SFT, no prompt, B = 256: 0.787</title></circle>
-<circle cx="328.4" cy="111.3" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>SFT, no prompt, B = 512: 0.849</title></circle>
-<circle cx="419.2" cy="93.4" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>SFT, no prompt, B = 1,024: 0.906</title></circle>
-<circle cx="510.0" cy="84.5" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>SFT, no prompt, B = 2,048: 0.935</title></circle>
-<circle cx="526.0" cy="94.5" r="4" fill="#257de0"/>
-<text x="536.0" y="98.5" fill="#191919">SFT, no prompt</text>
-<polyline points="56.0,313.7 146.8,170.2 237.6,113.7 328.4,98.5 419.2,95.8 510.0,95.8" fill="none" stroke="#f47230" stroke-width="2" stroke-linejoin="round"/>
-<circle cx="56.0" cy="313.7" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>offline GRPO, no prompt, B = 64: 0.205</title></circle>
-<circle cx="146.8" cy="170.2" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>offline GRPO, no prompt, B = 128: 0.662</title></circle>
-<circle cx="237.6" cy="113.7" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>offline GRPO, no prompt, B = 256: 0.842</title></circle>
-<circle cx="328.4" cy="98.5" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>offline GRPO, no prompt, B = 512: 0.890</title></circle>
-<circle cx="419.2" cy="95.8" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>offline GRPO, no prompt, B = 1,024: 0.899</title></circle>
-<circle cx="510.0" cy="95.8" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>offline GRPO, no prompt, B = 2,048: 0.899</title></circle>
-<circle cx="526.0" cy="126.5" r="4" fill="#f47230"/>
-<text x="536.0" y="130.5" fill="#191919">offline GRPO, no prompt</text>
+<polyline points="56.0,314.3 146.8,190.3 237.6,123.7 328.4,103.7 419.2,88.9 510.0,84.3" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="56.0" cy="314.3" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>v2 GRPO+SFT soup, HF (0.723), B = 64: 0.203</title></circle>
+<circle cx="146.8" cy="190.3" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>v2 GRPO+SFT soup, HF (0.723), B = 128: 0.598</title></circle>
+<circle cx="237.6" cy="123.7" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>v2 GRPO+SFT soup, HF (0.723), B = 256: 0.810</title></circle>
+<circle cx="328.4" cy="103.7" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>v2 GRPO+SFT soup, HF (0.723), B = 512: 0.874</title></circle>
+<circle cx="419.2" cy="88.9" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>v2 GRPO+SFT soup, HF (0.723), B = 1,024: 0.921</title></circle>
+<circle cx="510.0" cy="84.3" r="4" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>v2 GRPO+SFT soup, HF (0.723), B = 2,048: 0.935</title></circle>
+<circle cx="526.0" cy="91.3" r="4" fill="#257de0"/>
+<text x="536.0" y="95.3" fill="#191919">v2 GRPO+SFT soup, HF (0.723)</text>
+<polyline points="56.0,318.7 146.8,200.1 237.6,131.4 328.4,111.5 419.2,96.7 510.0,87.8" fill="none" stroke="#f47230" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="56.0" cy="318.7" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>v1 SFT, HF (0.702), B = 64: 0.189</title></circle>
+<circle cx="146.8" cy="200.1" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>v1 SFT, HF (0.702), B = 128: 0.567</title></circle>
+<circle cx="237.6" cy="131.4" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>v1 SFT, HF (0.702), B = 256: 0.785</title></circle>
+<circle cx="328.4" cy="111.5" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>v1 SFT, HF (0.702), B = 512: 0.849</title></circle>
+<circle cx="419.2" cy="96.7" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>v1 SFT, HF (0.702), B = 1,024: 0.896</title></circle>
+<circle cx="510.0" cy="87.8" r="4" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>v1 SFT, HF (0.702), B = 2,048: 0.924</title></circle>
+<circle cx="526.0" cy="107.3" r="4" fill="#f47230"/>
+<text x="536.0" y="111.3" fill="#191919">v1 SFT, HF (0.702)</text>
 <polyline points="56.0,357.7 146.8,256.3 237.6,137.5 328.4,107.8 419.2,94.7 510.0,91.5" fill="none" stroke="#00b894" stroke-width="2" stroke-linejoin="round"/>
-<circle cx="56.0" cy="357.7" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>base, low effort, terse prompt, B = 64: 0.065</title></circle>
-<circle cx="146.8" cy="256.3" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>base, low effort, terse prompt, B = 128: 0.388</title></circle>
-<circle cx="237.6" cy="137.5" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>base, low effort, terse prompt, B = 256: 0.766</title></circle>
-<circle cx="328.4" cy="107.8" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>base, low effort, terse prompt, B = 512: 0.860</title></circle>
-<circle cx="419.2" cy="94.7" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>base, low effort, terse prompt, B = 1,024: 0.902</title></circle>
-<circle cx="510.0" cy="91.5" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>base, low effort, terse prompt, B = 2,048: 0.912</title></circle>
-<circle cx="526.0" cy="110.5" r="4" fill="#00b894"/>
-<text x="536.0" y="114.5" fill="#191919">base, low effort, terse prompt</text>
-<polyline points="56.0,378.0 146.8,374.9 237.6,315.6 328.4,202.2 419.2,112.8 510.0,82.5" fill="none" stroke="#f2a600" stroke-width="2" stroke-linejoin="round"/>
-<circle cx="56.0" cy="378.0" r="4" fill="#f2a600" stroke="#ffffff" stroke-width="2"><title>base, default, B = 64: 0.000</title></circle>
-<circle cx="146.8" cy="374.9" r="4" fill="#f2a600" stroke="#ffffff" stroke-width="2"><title>base, default, B = 128: 0.010</title></circle>
-<circle cx="237.6" cy="315.6" r="4" fill="#f2a600" stroke="#ffffff" stroke-width="2"><title>base, default, B = 256: 0.199</title></circle>
-<circle cx="328.4" cy="202.2" r="4" fill="#f2a600" stroke="#ffffff" stroke-width="2"><title>base, default, B = 512: 0.560</title></circle>
-<circle cx="419.2" cy="112.8" r="4" fill="#f2a600" stroke="#ffffff" stroke-width="2"><title>base, default, B = 1,024: 0.844</title></circle>
-<circle cx="510.0" cy="82.5" r="4" fill="#f2a600" stroke="#ffffff" stroke-width="2"><title>base, default, B = 2,048: 0.941</title></circle>
-<circle cx="526.0" cy="78.5" r="4" fill="#f2a600"/>
-<text x="536.0" y="82.5" fill="#191919">base, default</text>
+<circle cx="56.0" cy="357.7" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>base low+terse, vLLM (0.649), B = 64: 0.065</title></circle>
+<circle cx="146.8" cy="256.3" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>base low+terse, vLLM (0.649), B = 128: 0.388</title></circle>
+<circle cx="237.6" cy="137.5" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>base low+terse, vLLM (0.649), B = 256: 0.766</title></circle>
+<circle cx="328.4" cy="107.8" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>base low+terse, vLLM (0.649), B = 512: 0.860</title></circle>
+<circle cx="419.2" cy="94.7" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>base low+terse, vLLM (0.649), B = 1,024: 0.902</title></circle>
+<circle cx="510.0" cy="91.5" r="4" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>base low+terse, vLLM (0.649), B = 2,048: 0.912</title></circle>
+<circle cx="526.0" cy="123.3" r="4" fill="#00b894"/>
+<text x="536.0" y="127.3" fill="#191919">base low+terse, vLLM (0.649)</text>
+<polyline points="56.0,378.0 146.8,373.4 237.6,312.6 328.4,193.3 419.2,106.1 510.0,79.3" fill="none" stroke="#f2a600" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="56.0" cy="378.0" r="4" fill="#f2a600" stroke="#ffffff" stroke-width="2"><title>base default, HF (0.438), B = 64: 0.000</title></circle>
+<circle cx="146.8" cy="373.4" r="4" fill="#f2a600" stroke="#ffffff" stroke-width="2"><title>base default, HF (0.438), B = 128: 0.015</title></circle>
+<circle cx="237.6" cy="312.6" r="4" fill="#f2a600" stroke="#ffffff" stroke-width="2"><title>base default, HF (0.438), B = 256: 0.208</title></circle>
+<circle cx="328.4" cy="193.3" r="4" fill="#f2a600" stroke="#ffffff" stroke-width="2"><title>base default, HF (0.438), B = 512: 0.588</title></circle>
+<circle cx="419.2" cy="106.1" r="4" fill="#f2a600" stroke="#ffffff" stroke-width="2"><title>base default, HF (0.438), B = 1,024: 0.866</title></circle>
+<circle cx="510.0" cy="79.3" r="4" fill="#f2a600" stroke="#ffffff" stroke-width="2"><title>base default, HF (0.438), B = 2,048: 0.951</title></circle>
+<circle cx="526.0" cy="75.3" r="4" fill="#f2a600"/>
+<text x="536.0" y="79.3" fill="#191919">base default, HF (0.438)</text>
 </svg>

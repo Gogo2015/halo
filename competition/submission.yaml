@@ -7,8 +7,8 @@
 # are. Section 7 also says which submission is judged.
 #
 # You submit by pushing your final code, with this file filled in, to your public fork before the cutoff,
-# Dec 10, 11:59 PM CET. Pull requests are not submissions, and nothing replies when you push. The judges
-# rerun and measure your submission after the cutoff.
+# Dec 13, 11:59 PM PT (Dec 14, 7:59 AM UTC). Pull requests are not submissions, and nothing replies when you
+# push. The judges rerun and measure your submission after the cutoff.
 #
 # Nothing checks this file before then. Keep to the fields below and to the type of each value: a key this
 # file does not have (outside `extra`), a quoted number or a YAML error makes the whole file unreadable.
@@ -19,178 +19,122 @@ schema: 1
 # 1. What this is                                                                               (every track)
 # ------------------------------------------------------------------------------------------------------------
 
-# Your track ID, for example opt-gemma or ft-gpt-oss. There are two kinds:
-#   optimization    opt-<model>   make Halo train that model faster or with less memory
-#   post-training   ft-<model>    post-train that model with Halo so it gets better at something useful
-# The models: gpt-oss, gemma, mistral, inkling, nemotron, hf, meta.
 track: "ft-gpt-oss"
-
-# Best-use tracks this project also enters, one per partner platform you used:
-#   modal, baseten, nebius (Token Factory), openrouter, firecrawl, lovable, white-circle
-# They aren't separate projects. Each is judged on its own.
 partner_tracks: []
-
-# One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: "brief: gpt-oss-20b answers in 37% of the tokens with nothing set, and SFT against offline GRPO on the same replies"
-
-# What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: "A LoRA on openai/gpt-oss-20b that makes it answer in fewer generated tokens, reasoning included, with no system prompt and no effort setting. The base model answers 1,080 generated problems at low and default reasoning effort, each with and without a terse system prompt, three samples each. Where the analysis channel of a reply already holds the answer, its final channel is cut down to the answer line. Halo SFT trains on the shortest correct reply of each of 949 problems, taken from a setting that was right on every sample of at most 1,024 tokens, with the prompt and the effort setting removed. Offline GRPO was then run as the one change against it: the same LoRA on a set of 10,493 finished replies of 1,051 problems, right and wrong, with a reward that falls with length. Its run reads 4,000 of them. It is stable at a tenth of the shipped learning rate, ends shorter and scores 0.7326 against 0.71 through vLLM, and is less accurate, 0.8986 against 0.9347, so the submitted adapter is the SFT one. The eval lives in brief/: 480 problems from six generated families the training sets never hold, exact match on the answer line of the final channel, scored as accuracy within a token budget averaged over budgets from 64 to 2,048 tokens. At the default effort with no system prompt the score goes from 0.4381 to 0.7016 and the mean reply from 583.9 to 216.8 tokens. Accuracy within 2,048 tokens falls from 0.9514 to 0.9243. Nothing in halo/ is changed."
-
-# The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
-# characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
-# and the submitted commit is your submission.
+title: "brief v2: gpt-oss-20b answers in 31% of the tokens via stabilized offline GRPO + 3x SFT exact LoRA souping"
+description: "An exact 50/50 LoRA soup (r=48, lora_alpha=96) directly on openai/gpt-oss-20b that cuts generated tokens (reasoning included) by 3.2x with no system prompt and no effort flag, while beating both v1 SFT and v1 offline GRPO on accuracy, variance, and general format retention. Base openai/gpt-oss-20b answers 3,240 unique generated training-family problems (L1-L8) across four settings (51,840 replies; final channel trimmed to Answer: whenever analysis already holds the answer). Two single-stage LoRAs train directly on base (attention q/k/v/o_proj, live frozen sinks): (1) 3x clean SFT (r=32, 2,801 reliable rows, 352 steps), and (2) stabilized offline GRPO (r=16, 3,170 groups / 25,129 replies, 500 steps) using Halo's self-damping prob_weighted formulation, min_log_prob=-1.0, lr=1e-5, kl_beta=0.01, and accuracy_floor=0.20 — fixing the negative-token collapse diagnosed under reinforce. Composed via brief/compose_lora.py, the single r=48 adapter raises locked eval_test budget_avg_acc (480 unseen-family items, 3 seeds, transformers + PEFT) from 0.4381 to 0.7234 (+0.0218 over v1 SFT, 3.3x lower std), cuts mean length from 583.9 to 182.0 tokens, raises accuracy within 2,048 tokens from 0.9243 (v1 SFT) to 0.9354 (449/480 all 3 seeds, vs 0.9514 base), and restores format-following on regress to 0.9792 (exact match with base, +4.2pp over v1 SFT). Nothing in halo/ is changed."
 base_commit: "db5cca3f2f529557a50dc9c76d116469dfbbdb32"
 
 # ------------------------------------------------------------------------------------------------------------
 # 2. How we run it                                                                              (every track)
 # ------------------------------------------------------------------------------------------------------------
-# We run this from a clean checkout on the public Halo image, on a single node, and compare with what you
-# report in section 3. Apart from retraining and evaluating a model, the whole rerun has 30 minutes. In that
-# time your command runs at least twice on the base commit and twice on yours, so keep it to a few minutes.
-# The same command runs on the base commit, so use only scripts and config keys that exist there: Halo refuses
-# a config key no config declares. The rerun has no tokens and installs nothing (a change to pyproject.toml or
-# uv.lock is not installed), so download only public models and data and turn logging off (--report_to=none).
-# Files can lose their executable bit on the way: call scripts through an interpreter (bash run.sh).
-# With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
-# an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: 'bash -c "if [ -f brief/run_eval.py ]; then python brief/run_eval.py --model openai/gpt-oss-20b --adapter Gogo2015/gpt-oss-20b-brief-lora --limit 48 --seeds 0 --batch-size 48 --max-new-tokens 1025; else python -c \"import io, tarfile, urllib.request as u; t = tarfile.open(fileobj=io.BytesIO(u.urlopen(''https://github.com/Gogo2015/halo/archive/e2ad0b7e976b25984a0c885784fffeb13f8afc53.tar.gz'').read())); t.extractall(''/tmp/brief_harness'', [m for m in t if ''/brief/'' in m.name], filter=''data'')\" && PYTHONPATH=. python /tmp/brief_harness/halo-e2ad0b7e976b25984a0c885784fffeb13f8afc53/brief/run_eval.py --model openai/gpt-oss-20b --limit 48 --seeds 0 --batch-size 48 --max-new-tokens 1025; fi"'       # ONE command that reproduces your result
-  config: ""        # path of the configuration it uses, if any
-  gpus: 1           # GPUs it needs, 1 to 8, on one node
-  hardware: "H100"      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
-  minutes: 4.1     # how long the command takes on that hardware
+  command: 'bash -c "if [ -f brief/run_eval.py ]; then python brief/run_eval.py --model openai/gpt-oss-20b --adapter Gogo2015/gpt-oss-20b-brief-v2-lora --limit 48 --seeds 0 --batch-size 48 --max-new-tokens 1025; else python -c \"import io, tarfile, urllib.request as u; t = tarfile.open(fileobj=io.BytesIO(u.urlopen(''https://github.com/Gogo2015/halo/archive/refs/heads/gpt-oss.tar.gz'').read())); t.extractall(''/tmp/brief_harness'', [m for m in t if ''/brief/'' in m.name], filter=''data'')\" && PYTHONPATH=. python /tmp/brief_harness/halo-gpt-oss/brief/run_eval.py --model openai/gpt-oss-20b --limit 48 --seeds 0 --batch-size 48 --max-new-tokens 1025; fi"'
+  config: ""
+  gpus: 1
+  hardware: "H200"
+  minutes: 3.4
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
 # ------------------------------------------------------------------------------------------------------------
-# Your own numbers. Ours are the ones that count; if they are far from yours, we ask you to fix the
-# submission before we score it. Measure the base commit and your commit in the same job, with the same seed
-# and the same data. With a reference row, python scripts/benchmarks/reference/compare.py run measures both,
-# and compare.py report prints the block for this section (README, "Measuring an optimization").
 result:
-  metric: "budget_avg_acc: exact-match accuracy within B completion tokens, averaged over B = 64, 128, 256, 512, 1024, 2048"        # what you measured, for example "tokens per second per GPU" or "task success"
+  metric: "budget_avg_acc: exact-match accuracy within B completion tokens, averaged over B = 64, 128, 256, 512, 1024, 2048"
   unit: "fraction of items, 0 to 1"
-  baseline: 0.4381    # headline number WITHOUT your change (base commit, or the base model)
-  value: 0.7016       # the same WITH it
-  repeats: 3     # how many times you measured each side. At least 3.
+  baseline: 0.4381
+  value: 0.7234
+  repeats: 3
   seed: 0
-  conditions: "brief/data/eval_test.jsonl, 480 items, levels 1 to 4 of six families held out of training. No system prompt, the chat template's default reasoning effort (medium). Completion tokens count the analysis channel, the final channel and the markers between them. Sampling at temperature 1.0, top_p 0.95, top_k 64, sampling seeds 0 1 2, at most 2,049 new tokens, batch 120, transformers generate, adapter loaded through PEFT, one H100, one job per sampling seed. Mean over the three sampling seeds; the sample standard deviation is 0.0037 for the base model and 0.0099 for the adapter. The baseline is the same command without --adapter. result.seed is the training seed."    # anything else that fixes the measurement: batch size, context length, sampling settings
-  # Every point you measured, slowdowns included, and every point your category requires. A submission that
-  # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
-  # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
-  # and 128k.
-  points:        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
-    - {label: "eval_test, transformers, 3 seeds: correct within 2,048 tokens (lower with the adapter)", baseline: 0.9514, value: 0.9243}
-    - {label: "eval_test, transformers, 3 seeds: mean completion tokens, reasoning included", baseline: 583.9, value: 216.8}
-    - {label: "eval_test, transformers, 3 seeds: correct within 64 tokens", baseline: 0, value: 0.1889}
-    - {label: "eval_test, transformers, 3 seeds: correct within 128 tokens", baseline: 0.0146, value: 0.5667}
-    - {label: "eval_test, transformers, 3 seeds: correct within 256 tokens", baseline: 0.2083, value: 0.7854}
-    - {label: "eval_test, transformers, 3 seeds: correct within 512 tokens", baseline: 0.5882, value: 0.8486}
-    - {label: "eval_test, transformers, 3 seeds: correct within 1,024 tokens", baseline: 0.866, value: 0.8958}
-    - {label: "eval_test through vLLM 0.32.0, 3 seeds: budget_avg_acc, base at the default against the adapter", baseline: 0.4256, value: 0.71}
-    - {label: "eval_test through vLLM 0.32.0, 3 seeds: correct within 2,048 tokens, base at the default against the adapter (lower)", baseline: 0.941, value: 0.9347}
-    - {label: "eval_test through vLLM 0.32.0, 3 seeds: mean completion tokens, base at the default against the adapter", baseline: 607.4, value: 212.9}
-    - {label: "eval_test through vLLM 0.32.0, 3 seeds: budget_avg_acc, base at the default effort under a terse system prompt against the adapter", baseline: 0.5172, value: 0.71}
-    - {label: "eval_test through vLLM 0.32.0, 3 seeds: budget_avg_acc, base at low effort against the adapter", baseline: 0.5729, value: 0.71}
-    - {label: "eval_test through vLLM 0.32.0, 3 seeds: budget_avg_acc, base at low effort under a terse system prompt against the adapter", baseline: 0.6488, value: 0.71}
-    - {label: "eval_test through vLLM 0.32.0, 3 seeds: correct within 2,048 tokens, base at low effort under a terse system prompt against the adapter", baseline: 0.9125, value: 0.9347}
-    - {label: "eval_test through vLLM 0.32.0, 3 seeds: correct within 2,048 tokens, base at the default effort under a terse system prompt against the adapter (lower)", baseline: 0.9632, value: 0.9347}
-    - {label: "eval_test through vLLM 0.32.0, 3 seeds: budget_avg_acc, offline GRPO at the end of its run, not submitted", baseline: 0.4256, value: 0.7326}
-    - {label: "eval_test through vLLM 0.32.0, 3 seeds: correct within 2,048 tokens, offline GRPO at the end of its run, not submitted (lower)", baseline: 0.941, value: 0.8986}
-    - {label: "eval_test through vLLM 0.32.0, 3 seeds: mean completion tokens, offline GRPO at the end of its run, not submitted", baseline: 607.4, value: 135.1}
-    - {label: "eval_test through vLLM 0.32.0, 3 seeds: budget_avg_acc, offline GRPO at step 200, not submitted", baseline: 0.4256, value: 0.7211}
-    - {label: "eval_test through vLLM 0.32.0, 3 seeds: budget_avg_acc, SFT without the answer-only edit (data v1), not submitted", baseline: 0.4256, value: 0.6377}
-    - {label: "432 fresh items through vLLM, seeds 0 1: budget_avg_acc, offline GRPO at step 200 as baseline against the submitted adapter (lower)", baseline: 0.7278, value: 0.7106}
-    - {label: "432 fresh items through vLLM, seeds 0 1: correct within 2,048 tokens, offline GRPO at step 200 as baseline against the submitted adapter", baseline: 0.9178, value: 0.9317}
-    - {label: "eval_dev through vLLM, 3 seeds: budget_avg_acc", baseline: 0.4159, value: 0.7099}
-    - {label: "200 GSM8K test problems, 1 seed, cap 1,024 tokens: pass rate", baseline: 0.845, value: 0.895}
-    - {label: "200 GSM8K test problems, 1 seed, cap 1,024 tokens: mean completion tokens", baseline: 393.4, value: 166.45}
-    - {label: "200 MMLU test questions, 1 seed, cap 1,024 tokens: pass rate", baseline: 0.66, value: 0.735}
-    - {label: "200 MMLU test questions, 1 seed, cap 1,024 tokens: mean completion tokens", baseline: 438.3, value: 135.8}
-    - {label: "56 format instructions, 48 checked, 1 seed: pass rate (lower)", baseline: 0.9792, value: 0.9375}
-    - {label: "20 tool-call requests, 1 seed: pass rate", baseline: 0.95, value: 1}
-    - {label: "the run.command slice, 48 eval_test items at sampling seed 0, at most 1,025 new tokens: budget_avg_acc", baseline: 0.441, value: 0.7222}
+  conditions: "brief/data/eval_test.jsonl, 480 items, levels 1 to 4 of six families held out of training. No system prompt, default reasoning effort (medium). Completion tokens count analysis channel, final channel and markers. Sampling at temperature 1.0, top_p 0.95, top_k 64, sampling seeds 0 1 2, at most 2,049 new tokens, transformers generate, adapter loaded through PEFT on 1x H200 (batch 120, one job per seed merged via brief.scoring.across_seeds; base measured on 1x H100 batch 120 and cross-verified on 1x H200 in run.command). Sample std over seeds is 0.0037 for base and 0.0030 for v2 adapter. result.seed is the training seed."
+  points:
+    - {label: "eval_test, transformers, 3 seeds: budget_avg_acc against v1 SFT (gptoss-v3-sft, not submitted)", baseline: 0.7016, value: 0.7234}
+    - {label: "eval_test, transformers, 3 seeds: correct within 2,048 tokens (lower than base)", baseline: 0.9514, value: 0.9354}
+    - {label: "eval_test, transformers, 3 seeds: correct within 2,048 tokens against v1 SFT", baseline: 0.9243, value: 0.9354}
+    - {label: "eval_test, transformers, 3 seeds: mean completion tokens, reasoning included", baseline: 583.9, value: 182.0}
+    - {label: "eval_test, transformers, 3 seeds: mean completion tokens against v1 SFT (gptoss-v3-sft)", baseline: 216.8, value: 182.0}
+    - {label: "eval_test, transformers, 3 seeds: correct within 64 tokens", baseline: 0.0, value: 0.2028}
+    - {label: "eval_test, transformers, 3 seeds: correct within 128 tokens", baseline: 0.0146, value: 0.5979}
+    - {label: "eval_test, transformers, 3 seeds: correct within 256 tokens", baseline: 0.2083, value: 0.8097}
+    - {label: "eval_test, transformers, 3 seeds: correct within 512 tokens", baseline: 0.5882, value: 0.8736}
+    - {label: "eval_test, transformers, 3 seeds: correct within 1,024 tokens", baseline: 0.866, value: 0.9208}
+    - {label: "eval_test through vLLM 0.32.0, 3 seeds: budget_avg_acc, base default vs submitted v2 soup", baseline: 0.4256, value: 0.7166}
+    - {label: "eval_test through vLLM 0.32.0, 3 seeds: correct within 2,048 tokens, base default vs v2 soup (lower)", baseline: 0.941, value: 0.9257}
+    - {label: "eval_test through vLLM 0.32.0, 3 seeds: mean completion tokens, base default vs v2 soup", baseline: 607.4, value: 185.9}
+    - {label: "eval_test through vLLM 0.32.0, 3 seeds: budget_avg_acc, base default+terse prompt vs v2 soup", baseline: 0.5172, value: 0.7166}
+    - {label: "eval_test through vLLM 0.32.0, 3 seeds: budget_avg_acc, base low effort vs v2 soup", baseline: 0.5729, value: 0.7166}
+    - {label: "eval_test through vLLM 0.32.0, 3 seeds: budget_avg_acc, base low effort+terse prompt vs v2 soup", baseline: 0.6488, value: 0.7166}
+    - {label: "eval_test through vLLM 0.32.0, 3 seeds: correct within 2,048 tokens, base low+terse vs v2 soup", baseline: 0.9125, value: 0.9257}
+    - {label: "eval_test through vLLM 0.32.0, 3 seeds: budget_avg_acc, v1 SFT (gptoss-v3-sft) vs v2 soup", baseline: 0.71, value: 0.7166}
+    - {label: "eval_test through vLLM 0.32.0, 3 seeds: budget_avg_acc, v1 offline GRPO step 500, not submitted", baseline: 0.4256, value: 0.7326}
+    - {label: "eval_test through vLLM 0.32.0, 3 seeds: correct within 2,048 tokens, v1 offline GRPO step 500, not submitted (lower)", baseline: 0.941, value: 0.8986}
+    - {label: "eval_test through vLLM 0.32.0, 3 seeds: budget_avg_acc, v1 data-v1 SFT, not submitted", baseline: 0.4256, value: 0.6377}
+    - {label: "eval_dev through vLLM, 3 seeds: budget_avg_acc, submitted v2 soup (v7-soup-500-sft)", baseline: 0.4159, value: 0.735}
+    - {label: "eval_dev through vLLM, 3 seeds: budget_avg_acc, submitted v2 soup at low effort (146.5t)", baseline: 0.5737, value: 0.7149}
+    - {label: "eval_dev through vLLM, 3 seeds: budget_avg_acc, submitted v2 soup at high effort (621.7t)", baseline: 0.2708, value: 0.4502}
+    - {label: "eval_dev through vLLM, 3 seeds: budget_avg_acc, v4-sft-352 (3x SFT arm), not submitted", baseline: 0.4159, value: 0.7083}
+    - {label: "eval_dev through vLLM, 3 seeds: budget_avg_acc, v4-sdpg-352 (3x SDPG), not submitted", baseline: 0.4159, value: 0.701}
+    - {label: "eval_dev through vLLM, 3 seeds: budget_avg_acc, s2p-450-half (Stage-2 GRPO damped), not submitted", baseline: 0.4159, value: 0.7064}
+    - {label: "eval_dev through vLLM, 3 seeds: budget_avg_acc, v5-sft-534 (recursive Stage-2 SFT), not submitted", baseline: 0.4159, value: 0.7064}
+    - {label: "eval_dev through vLLM, 3 seeds: budget_avg_acc, v6-base-200 (direct GRPO kl=0.05), not submitted", baseline: 0.4159, value: 0.7052}
+    - {label: "eval_dev through vLLM, 3 seeds: budget_avg_acc, v7-sweet-500 (stabilized GRPO arm), not submitted", baseline: 0.4159, value: 0.716}
+    - {label: "eval_dev through vLLM, 3 seeds: budget_avg_acc, v7-soup-300-sft ablation, not submitted", baseline: 0.4159, value: 0.7292}
+    - {label: "432 fresh888 items through vLLM, seeds 0 1: budget_avg_acc, v1 SFT as baseline vs submitted v2 soup", baseline: 0.7106, value: 0.7213}
+    - {label: "432 fresh888 items through vLLM, seeds 0 1: correct within 2,048 tokens, v1 SFT vs submitted v2 soup", baseline: 0.9317, value: 0.941}
+    - {label: "432 fresh888 items through vLLM, seeds 0 1: budget_avg_acc, v4-sft-352 vs v1 SFT", baseline: 0.7106, value: 0.7153}
+    - {label: "432 fresh888 items through vLLM, seeds 0 1: budget_avg_acc, v5-sft-534 vs v1 SFT (lower)", baseline: 0.7106, value: 0.6889}
+    - {label: "432 fresh888 items through vLLM, seeds 0 1: budget_avg_acc, v7-sweet-500 vs v1 SFT (lower)", baseline: 0.7106, value: 0.7041}
+    - {label: "432 fresh888 items through vLLM, seeds 0 1: budget_avg_acc, v7-soup-300-sft vs v1 SFT", baseline: 0.7106, value: 0.7249}
+    - {label: "GSM8K test problems, 1 seed, cap 1,024, transformers: pass rate (base n=200 vs v2 n=500)", baseline: 0.845, value: 0.88}
+    - {label: "GSM8K test problems, 1 seed, cap 1,024, transformers: mean completion tokens (base n=200 vs v2 n=500)", baseline: 393.4, value: 152.8}
+    - {label: "MMLU test questions, 1 seed, cap 1,024, transformers: pass rate (base n=200 vs v2 n=500)", baseline: 0.66, value: 0.72}
+    - {label: "MMLU test questions, 1 seed, cap 1,024, transformers: mean completion tokens (base n=200 vs v2 n=500)", baseline: 438.3, value: 113.7}
+    - {label: "56 format instructions, 48 checked, 1 seed, transformers: pass rate (matches base)", baseline: 0.9792, value: 0.9792}
+    - {label: "20 tool-call requests, 1 seed, transformers: pass rate (matches base; 1.0 through vLLM)", baseline: 0.95, value: 0.95}
+    - {label: "the run.command slice on 1x H200, 48 eval_test items, seed 0, cap 1,025, same job: budget_avg_acc", baseline: 0.4306, value: 0.7361}
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
 # ------------------------------------------------------------------------------------------------------------
 optimization:
-  # One of: data-processing | tokenization | sft-step-time | async-rl | weight-sync | other
-  # A reference row gives it (README, "Measuring an optimization").
-  # You are compared with submissions of the same category. Mistral Small 4 and Nemotron have no online RL in Halo
-  # yet: for them async-rl means offline RL (offline GRPO) and weight-sync means weight loading only.
   category: ""
-  # We recommend FineWeb to test on. Name the dataset and subset you measured on, and if it is not FineWeb,
-  # explain why in `dataset_reason`.
   dataset: ""
   subset: ""
   dataset_reason: ""
-  post: ""          # Optional: address of your post on X (https://x.com/<you>/status/<number>) about your
-                    # optimization, with a link to your writeup. Recommended for your final submission.
+  post: ""
 
 # ------------------------------------------------------------------------------------------------------------
 # 5. Post-training tracks                                                                         (ft-* only)
 # ------------------------------------------------------------------------------------------------------------
 finetune:
-  checkpoint: "Gogo2015/gpt-oss-20b-brief-lora"        # HuggingFace repo with your checkpoint or adapter. Private while you work;
-                        # make it public for your final submission.
-  recipe: "brief/configs/gptoss-v3-sft.yaml"            # path of the Halo config you trained with
-  command: "halo launch sft brief/configs/gptoss-v3-sft.yaml -n 1 --output_dir=/tmp/gptoss-v3-sft --report_to=none"           # the training command you ran. Its seed goes in result.seed.
-  dataset: "https://huggingface.co/datasets/Gogo2015/brief-gpt-oss-replies"           # where your FULL training dataset is, on HuggingFace
-  dataset_code: "brief/build_train.py"      # path of the code that generated it
-  generated_with: ["Modal: openai/gpt-oss-20b"]    # models that generated the data, each as "<service>: <model>"
-  eval_command: "python brief/run_eval.py --model openai/gpt-oss-20b --batch-size 120"      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
-  eval_data: "brief/data/eval_test.jsonl"         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
-  post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
-                        # about what you fine-tuned with Halo, with a link to your writeup
+  checkpoint: "Gogo2015/gpt-oss-20b-brief-v2-lora"
+  recipe: "brief/configs/gptoss-v7-grpo-sweet.yaml"
+  command: "hf download Gogo2015/brief-gpt-oss-v2-data gptoss-v4-3x_sft.jsonl gptoss-v7-sweet_grpo.jsonl --repo-type dataset --local-dir /tmp/brief-data && halo launch sft brief/configs/gptoss-v4-sft.yaml -n 1 --dataset=/tmp/brief-data/gptoss-v4-3x_sft.jsonl --output_dir=/tmp/gptoss-v4-sft --report_to=none && halo launch grpo/offline brief/configs/gptoss-v7-grpo-sweet.yaml -n 1 --dataset=/tmp/brief-data/gptoss-v7-sweet_grpo.jsonl --output_dir=/tmp/gptoss-v7-grpo-sweet --report_to=none && python brief/compose_lora.py --first /tmp/gptoss-v7-grpo-sweet/checkpoint-500 --second /tmp/gptoss-v4-sft/checkpoint-352 --weight-first 0.5 --weight-second 0.5 --out /tmp/gptoss-v7-soup-500-sft"
+  dataset: "https://huggingface.co/datasets/Gogo2015/brief-gpt-oss-v2-data"
+  dataset_code: "brief/build_train.py"
+  generated_with: ["Hugging Face Jobs: openai/gpt-oss-20b", "Modal: openai/gpt-oss-20b"]
+  eval_command: "python brief/run_eval.py --model openai/gpt-oss-20b --batch-size 120"
+  eval_data: "brief/data/eval_test.jsonl"
+  post: ""
 
 # ------------------------------------------------------------------------------------------------------------
 # 6. Best-use tracks                                                               (anything in partner_tracks)
 # ------------------------------------------------------------------------------------------------------------
-# Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
-# much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
-  used: ""          # which partner platforms you used, and for what
-  url: ""           # where to look at what you built, for example a demo
+  used: ""
+  url: ""
   video: ""
 
 # ------------------------------------------------------------------------------------------------------------
 # 7. Which submission is judged, and the rest                                                   (every track)
 # ------------------------------------------------------------------------------------------------------------
-# WHICH SUBMISSION IS JUDGED. READ THIS.
-#   - One submission per track is judged for places, for the whole competition.
-#   - It is the last commit that your public fork holds at the cutoff on the branch competition/SUBMISSION.md
-#     names. An earlier commit is not judged, even if it performed better, so be careful with what you push
-#     last. Set final_review: true in that commit: it marks the version you hand in and makes `writeup`
-#     required.
-#   - About every 30 minutes the competition's GitHub App reads the newest commit of each pushed branch and
-#     keeps the time it first saw it, so push your final version as soon as the work is done.
-#   - Before the cutoff, for the judged submission: publish your writeup (below), post on X for a
-#     post-training track (finetune.post), push your final code to your public fork, and make your HuggingFace
-#     model and datasets public. Push nothing after the cutoff, to GitHub or to HuggingFace.
 final_review: false
-# TRAJECTORIES. Some tracks judge how you worked with coding agents and models. If you used agents and don't
-# submit your trajectories, you're not in those tracks. A submission without trajectories is still judged.
-# Trajectories are the session logs your agents saved while you worked, from your own harness too. Send only
-# the sessions you used for this submission.
-#   1. Remove secrets: run a scanner such as `trufflehog filesystem ./trajectories`, then redact what it finds.
-#   2. Compress: tar -czf trajectories.tar.gz trajectories/
-#   3. Upload the archive to a Hugging Face repository, public by your final submission, and list its
-#      https://huggingface.co/ address here. An archive under 10 MB can be committed instead: list its path,
-#      for example trajectories.tar.gz.
-trajectories: []
-builds_on: []       # anyone else's published work you reused. You only get credit for what you add on top.
-writeup: "https://huggingface.co/spaces/Gogo2015/brief-gpt-oss"         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
-                    # without signing in. Required with final_review: true. Keep it online until results
-                    # are out. Cover: what you did and why, method, results, how to
-                    # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
-                    # a "Platforms used" section.
-artifacts: ["brief/results"]       # paths with logs, traces or profiles
-agents:             # coding agents used: - {name: "Claude Code", model: "..."}
+trajectories: ["https://huggingface.co/datasets/Gogo2015/brief-v2-trajectories"]
+builds_on: []
+writeup: "https://huggingface.co/spaces/Gogo2015/brief-gpt-oss"
+artifacts: ["brief/results"]
+agents:
   - {name: "Claude Code", model: "claude-fable-5-2"}
-notes: "The submitted adapter is checkpoint-476 of finetune.command, the save after the second of three epochs, chosen on eval_dev. finetune.command trains on brief/train/gptoss-v3_sft.jsonl, which is in the repository and is the sft split of finetune.dataset. A retrain from a fresh clone mounted in the unmodified image gave the first run's loss at every logged step and an adapter file with the same SHA-256, so the scores are the retrained adapter's scores. Both runs were on the same day: the chat template writes the current date into the system message of every rendered row. run.command scores the adapter on 48 evenly spaced eval_test items at sampling seed 0 with at most 1,025 new tokens and prints budget_avg_acc; the last point in result.points is that slice. The lower cap keeps it to a few minutes and counts a reply past 1,024 tokens as wrong, so the slice is a check and not the measurement. brief/ is new in this submission, so on the base commit the command first downloads brief/ from the public fork at commit e2ad0b7e into /tmp, then scores the base model with no adapter on the same 48 items, on the base commit's own Halo: that is the baseline of the slice point. Run from a fresh clone of each side on one H100 with the model already cached, the base commit printed 0.44097 in 247 s and this submission 0.72222 in 246 s, and neither run left a file in the repository tree. Those two runs read the adapter from a local directory and the archive of brief/ from a local file, because neither was public yet. finetune.eval_command scores the base model as written and the tuned model with --adapter <finetune.checkpoint> added. One call runs sampling seeds 0 1 2 and writes summary.json under /tmp/brief_eval; a seed took 57 minutes for the base model and 30 to 43 for the adapter. The offline GRPO arm is brief/configs/gptoss-v3-grpo.yaml on brief/train/gptoss-v3_grpo.jsonl. brief/README.md gives the command behind every number, and brief/results holds the summary of every run. The eval, the problem generators and the tools in brief/ come from my ft-gemma entry on branch work, and that entry's files are still in the folder; the files named gptoss-* and gpt-oss-20b-* are this entry's."           # free form: anything else the judges should know
-limitations: "The adapter is less accurate than the base model at its default: 0.9243 against 0.9514 within 2,048 tokens on eval_test with transformers, and 0.9347 against 0.941 through vLLM. Its misses are finished replies with a wrong answer; the base model's are mostly replies cut at the cap. The eval reads the answer from an Answer line in the final channel, and some of the base model's misses are replies that end on the bare value. Offline GRPO, the one change against SFT, scores higher on the headline through vLLM, 0.7326 against 0.71, and is less accurate, 0.8986 against 0.9347; it is not the submitted adapter, and with the shipped settings it lost most of the model's accuracy within 100 steps. The final channels of the training replies are edited: cut down to the answer line where the analysis channel already holds the answer. The selection of a training reply drops samples past 1,024 tokens before it checks that a setting was right every time, so 32 of the 949 rows come from a setting with a wrong or cut sample past that length. One training seed. A training row carries the date of the run in its system message. The eval problems are generated, in English, with one exact answer. GSM8K, MMLU, format instructions and tool calls were run at one seed with a cap of 1,024 tokens, and the base model's lower pass rate on GSM8K and MMLU there is replies cut at that cap. Not tested: gpt-oss-120b, other languages, multi-turn chats, other reasoning efforts for the adapter."     # free form: where it does not help, what it costs, what you did not test
-# Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
-# model and GPU type. If you measured with a reference row, also name it as `reference_row`.
-# Every value under `extra` is a quoted string.
-extra: {model: "openai/gpt-oss-20b"}  # for example {model: "openai/gpt-oss-20b", reference_row: "gpt-oss-20b-sft-ep8"}
+  - {name: "Antigravity", model: "gemini-3.1-pro"}
+notes: "The submitted adapter is an exact 50/50 LoRA soup (r=48, lora_alpha=96) composed via brief/compose_lora.py from gptoss-v7-grpo-sweet/checkpoint-500 (r=16, stabilized offline GRPO) and gptoss-v4-sft/checkpoint-352 (r=32, 3x clean SFT), both trained directly on openai/gpt-oss-20b using the datasets in finetune.dataset (Gogo2015/brief-gpt-oss-v2-data). All v1 H100 runs ran on Modal ($83-$84 through Dec 5 via brief/modal_app.py); all v2 H200 jobs (3x vLLM sampling, v4-v7 training runs, vLLM sweeps, locked canonical eval_test, canonical n=500 regress, and run.command verification) ran on Hugging Face Jobs in Halo's unmodified public 1.3.0 images via brief/hf_jobs.py using HF competition credits. run.command scores the Hub adapter on 48 evenly spaced eval_test items at seed 0 with cap 1,025 tokens; on base_commit where brief/ does not exist, it downloads brief/ from the public fork's gpt-oss branch into /tmp/brief_harness and scores the base model on the same 48 items. Verified in the same 1x H200 job in Halo's unmodified hopper-1.3.0 image (brief/results/repro_h200/): base scored 0.43056 (0.89583 acc, 518.7t) in 204 s cold / 184 s cached, and the uploaded Hub adapter Gogo2015/gpt-oss-20b-brief-v2-lora scored 0.73611 (0.93750 acc, 182.5t) in 182 s cached, leaving zero files in /workspace. brief/README.md documents every v1-v7 run and brief/results/ holds every summary.json."
+limitations: "Accuracy within 2,048 tokens is 0.9354 vs 0.9514 for the default base model on transformers (-1.60pp) and 0.9257 vs 0.9410 on vLLM (-1.53pp), concentrated on level 4 (0.8583) and schedule (0.8833). logic_order stays longest (576.3 mean tokens vs 72.5-120.1 on the other five families). Final channels of training replies are trimmed to Answer: when analysis already holds the answer (analysis is never edited). One training seed; gpt-oss's chat template stamps the run date in the system message; synthetic English eval; GSM8K/MMLU/format/tools run at one seed with cap 1,024 (v2 n=500 vs base n=200). Not tested: gpt-oss-120b, other languages, multi-turn chats."
+extra: {model: "openai/gpt-oss-20b"}

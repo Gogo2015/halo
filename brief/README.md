@@ -7,14 +7,15 @@ effort it writes about 600 tokens on a problem it can solve in 200. The tuned mo
 model's accuracy on multi-step problems and write fewer completion tokens, reasoning included, with no system
 prompt and no effort setting from the caller.
 
-Status, 2026-12-05: the candidate is SFT on data v3 at epoch 2. On `eval_test` (480 items, three seeds, default
-effort, no system prompt, transformers) it scores 0.702 against 0.438 for the base model. It writes 217 tokens
-a reply against 584 and is correct on 0.924 of the items against 0.951. Through vLLM the same pair scores 0.710
-and 0.426, with accuracy 0.935 and 0.941, and the best the base model does with a setting and a prompt is
-0.649. Offline GRPO on the same replies scores 0.733 through vLLM with accuracy 0.899: shorter, and less
-accurate than SFT by 3.6 points. On 200 GSM8K and 200 MMLU questions the tuned model passes as often as the
-base model on the replies that finish, in 31% to 42% of the tokens. A clean clone retrains the adapter to the
-same bytes. `competition/submission.yaml` and `competition/SUBMISSION.md` are filled in from these numbers.
+Status, 2026-12-07: **v2 exact 50/50 soup of stabilized offline GRPO + 3× clean SFT (`gptoss-v7-soup-500-sft`)**
+is the candidate. On locked `eval_test` (480 items, three seeds, default effort, no system prompt, transformers + PEFT,
+1× H200) it scores **0.7234 ± 0.0030** against 0.4381 for the base model and 0.7016 for v1 SFT (`gptoss-v3-sft`,
+**+0.0218**, 3.3× lower seed std). It writes **182.0 tokens** a reply against 583.9 for base (31% of base tokens) and
+216.8 for v1 SFT, while raising accuracy within 2,048 tokens from 0.9243 (v1 SFT) to **0.9354 ± 0.0000** (449/480 on
+all three seeds, vs 0.9514 for base). Through vLLM 0.32.0 it scores **0.7166 ± 0.0049** (0.9257 correct, 185.9 tokens)
+vs 0.4256 for base and 0.6488 for base low+terse. On canonical HF `regress` (n=500, cap 1,024) it scores 0.880 GSM8K
+(152.8t, 0% trunc), 0.720 MMLU (113.7t, 0% trunc), **0.9792** Format (matching base 0.9792, +4.2pp over v1 SFT), and
+0.950 Tools (matching base 0.950; 1.000 on vLLM).
 
 The eval, its problem generators and the tools here are the ones of my `ft-gemma` entry (branch `work`), and
 that entry's configs, training sets and results are still in this folder. Everything named `gptoss-*` or
@@ -511,3 +512,84 @@ download of the model, about 14 GB, was not timed.
   three quarters of its accuracy in 100 steps. A tenth of the rate, `loss_type: grpo` and a fixed floor made it
   stable.
 - **`kl_beta: 0.1` made offline GRPO worse here**, not safer.
+
+## v2: 3× Pool + Stabilized Offline GRPO (`prob_weighted`) + Exact 50/50 SFT Soup, 2026-12-07
+
+Upgrades `ft-gpt-oss` from v1 SFT (`gptoss-v3-sft`, `0.7016 / 92.43% / 216.8t`) by scaling base-model sampling 3×,
+diagnosing the root cause of offline GRPO collapse in `halo/trainers/grpo/objective/offline_loss.py`, and souping the
+stabilized offline GRPO adapter 50/50 with 3× clean SFT directly on `openai/gpt-oss-20b`.
+
+### Data & root-cause fix
+
+- **3× base-model pool**: 3,240 unique `TRAIN_FAMILIES` problems (`fresh4004`, `fresh5005`, `fresh6006`, levels 1–8)
+  sampled directly from unmodified `openai/gpt-oss-20b` via vLLM (51,840 replies, 41,884 correct, 3,787 off-format
+  dropped, 22,961 final channels trimmed to `Answer:` when analysis already held the answer). Hosted at
+  `Gogo2015/brief-gpt-oss-v2-data`:
+  - `gptoss-v4-3x_sft.jsonl`: 2,801 reliable shortest-correct rows (mean 183.7t, max 1,018).
+  - `gptoss-v7-sweet_grpo.jsonl`: 3,170 problem groups / 25,129 replies (3,692 reward-0 wrong replies,
+    `accuracy_floor=0.20`, mean reward 0.6558).
+- **Offline GRPO root cause**: `policy_gradient_formulation: reinforce` (`L = -log π · A`) + `min_log_prob: -1.5`
+  applied uniform downward pressure on low-probability negative-advantage tokens all the way to `π = 0.22`, collapsing
+  GSM8K to `0.640` and Format to `0.604`. Switching to Halo's self-damping `prob_weighted` formulation
+  (`L = -π · A`) with `min_log_prob: -1.0`, `r=16`, `lr=1.0e-5`, `best_completion_emphasis: 0.0`, `kl_beta: 0.01`,
+  and `accuracy_floor: 0.20` (`brief/configs/gptoss-v7-grpo-sweet.yaml`) eliminated late-step collapse (`v7-sweet-500`
+  kept Format `0.9792` and Tools `1.000` on n=500).
+- **Exact 50/50 soup**: `brief/compose_lora.py --weight-first 0.5 --weight-second 0.5` concatenates
+  `gptoss-v7-grpo-sweet/checkpoint-500` (`r=16, alpha=32`) and `gptoss-v4-sft/checkpoint-352` (`r=32, alpha=64`)
+  directly on `openai/gpt-oss-20b` into one exact `r=48, lora_alpha=96` PEFT adapter
+  (`Gogo2015/gpt-oss-20b-brief-v2-lora`). Both arms train directly from base (avoiding recursive compression drift
+  seen in Stage-2 `v5-iter-sft` / `v5-iter-sdpg`).
+
+### v4–v7 ablation progression (vLLM 0.32.0 on 1× H200)
+
+| Run | `eval_dev` (3 seeds) | `fresh888` (2 seeds) | GSM8K (n=500) | MMLU (n=500) | Format (48) | Tools (20) |
+|---|---|---|---|---|---|---|
+| `v4-sft-352` (3× SFT, r=32) | 0.7083 / 92.8% (208t) | 0.7153 / 94.0% (208t) | 0.894 (134t) | 0.768 (111t) | 0.9583 | 1.000 |
+| `v4-sdpg-352` (3× SDPG, r=32) | 0.7010 / 90.3% (187t) | 0.7137 / 91.4% (189t) | 0.878 (120t) | 0.758 (94t) | 0.9792 | 1.000 |
+| `s2p-450-half` (Stage-2 GRPO damped) | 0.7064 / 92.1% (193t) | 0.7201 / 93.9% (202t) | 0.864 (134t) | 0.742 (113t) | 0.9792 | 1.000 |
+| `v5-sft-534` (recursive Stage-2 SFT) | 0.7064 / 91.2% (195t) | 0.6889 / 89.0% (192t) | 0.886 (91t) | 0.778 (86t) | 1.0000 | 1.000 |
+| `v6-base-200` (direct GRPO, kl=0.05) | 0.7052 / 94.7% (211t) | 0.7062 / 94.4% (211t) | 0.882 (181t) | 0.672 (147t) | 0.9583 | 1.000 |
+| `v7-sweet-500` (stabilized GRPO, r=16) | 0.7160 / 93.3% (194t) | 0.7041 / 91.4% (201t) | 0.848 (174t) | 0.670 (139t) | 0.9792 | 1.000 |
+| `v7-soup-300-sft` (50/50 step-300 + SFT) | 0.7292 / 94.9% (175t) | 0.7249 / 94.3% (193t) | 0.864 (154t) | 0.730 (116t) | 0.9375 | 1.000 |
+| **`v7-soup-500-sft` (selected)** | **0.7350 / 95.4% (178t)** | **0.7213 / 94.1% (186t)** | 0.854 (151t) | 0.734 (113t) | **0.9792** | **1.000** |
+
+### Locked canonical `eval_test` & `regress` (1× H200)
+
+`eval_test` (480 items, seeds 0 1 2, default effort, no system prompt):
+
+| Backend | `budget_avg_acc` | `@64` | `@128` | `@256` | `@512` | `@1024` | `@2048` (`accuracy`) | mean tokens | reasoning tokens |
+|---|---|---|---|---|---|---|---|---|---|
+| **transformers + PEFT (judged)** | **0.7234 (0.0030)** | 0.2028 | 0.5979 | 0.8097 | 0.8736 | 0.9208 | **0.9354 (0.0000)** | 182.0 (7.5) | 176.7 |
+| **vLLM 0.32.0 (LoRA)** | **0.7166 (0.0049)** | 0.2042 | 0.5889 | 0.8076 | 0.8639 | 0.9090 | 0.9257 (0.0060) | 185.9 (5.3) | 180.6 |
+
+Effort scaling preserved on `eval_dev` (144×3, vLLM): `low = 146.5t (0.7149 / 88.4%)`, `default(medium) = 178.4t
+(0.7350 / 95.4%)`, `high = 621.7t (0.4502 / 91.9%)`.
+
+Canonical HF `regress` (n=500 math/knowledge, cap 1,024, seed 0, `results/regress/gptoss-v2-final-regress-n500/summary.json`):
+- GSM8K **0.880** (152.8t, 0% trunc), MMLU **0.720** (113.7t, 0% trunc), Format **0.9792** (280.4t; matches base
+  0.9792; `open` plain Explain = 485 words), Tools **0.950** (19/20; matches base 0.950; 20/20 on vLLM).
+
+### `run.command` verification (1× H200)
+
+`run.command` 48-item slice verification (`results/repro_h200/`, `--limit 48 --seeds 0 --batch-size 48
+--max-new-tokens 1025`, 1× H200, Halo 1.3.0 image, Hub adapter `Gogo2015/gpt-oss-20b-brief-v2-lora`, same job,
+`clean_workspace=True`):
+- Base model: `0.43056` (`0.89583` acc, `518.7t`) — `204 s` cold (with model download) / `184 s` cached (identical score).
+- v2 Hub adapter: **`0.73611`** (`0.93750` acc, `182.5t`) — `182 s` cached (beats v1 SFT slice `0.72222`).
+
+```bash
+# Retrain both arms directly from base using Hub datasets, then soup 50/50
+hf download Gogo2015/brief-gpt-oss-v2-data gptoss-v4-3x_sft.jsonl gptoss-v7-sweet_grpo.jsonl \
+    --repo-type dataset --local-dir /tmp/brief-data
+halo launch sft brief/configs/gptoss-v4-sft.yaml -n 1 \
+    --dataset=/tmp/brief-data/gptoss-v4-3x_sft.jsonl --output_dir=/tmp/gptoss-v4-sft --report_to=none
+halo launch grpo/offline brief/configs/gptoss-v7-grpo-sweet.yaml -n 1 \
+    --dataset=/tmp/brief-data/gptoss-v7-sweet_grpo.jsonl --output_dir=/tmp/gptoss-v7-grpo-sweet --report_to=none
+python brief/compose_lora.py --first /tmp/gptoss-v7-grpo-sweet/checkpoint-500 \
+    --second /tmp/gptoss-v4-sft/checkpoint-352 --weight-first 0.5 --weight-second 0.5 \
+    --out /tmp/gptoss-v7-soup-500-sft
+
+# Evaluate locked eval_test directly in Halo 1.3.0
+python brief/run_eval.py --model openai/gpt-oss-20b --batch-size 120 \
+    --adapter Gogo2015/gpt-oss-20b-brief-v2-lora
+```
