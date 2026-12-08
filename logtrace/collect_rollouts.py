@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from logtrace.dataset import build_split_items  # noqa: E402
 from logtrace.generators import FAMILIES, LogItem  # noqa: E402
 from logtrace.grading import grade_prediction  # noqa: E402
-from logtrace.regress import _extract_choice, _extract_gsm8k_num, _nums_equal  # noqa: E402
+from logtrace.regress import _extract_arc_label, _extract_gsm8k_num, _nums_equal  # noqa: E402
 
 
 def _post_json(url: str, body: dict) -> dict:
@@ -60,7 +60,7 @@ def _score_gsm8k(text: str, reasoning: str, gold: str) -> tuple[float, bool]:
 
 def _score_arc(text: str, reasoning: str, gold: str, valid_labels: list[str]) -> tuple[float, bool]:
     grade_in = text if text.strip() else reasoning
-    pred = _extract_choice(grade_in, valid_labels)
+    pred = _extract_arc_label(grade_in, valid_labels)
     if pred != gold:
         return 0.0, False
     has_fmt = "final answer:" in text.lower()
@@ -72,17 +72,15 @@ def main() -> None:
     parser.add_argument("--base-url", default="http://127.0.0.1:8000/v1")
     parser.add_argument("--served-model", required=True)
     parser.add_argument("--count", type=int, default=1200, help="Number of ID logtrace train_grpo prompts.")
-    parser.add_argument("--gsm8k-n", type=int, default=300)
-    parser.add_argument("--arc-n", type=int, default=200)
+    parser.add_argument("--gsm8k-n", type=int, default=0)
+    parser.add_argument("--arc-n", type=int, default=0)
     parser.add_argument("--k", type=int, default=6)
     parser.add_argument("--temperature", type=float, default=0.85)
     parser.add_argument("--top-p", type=float, default=0.95)
-    parser.add_argument("--max-tokens", type=int, default=1536)
+    parser.add_argument("--max-tokens", type=int, default=2048)
     parser.add_argument("--concurrency", type=int, default=24)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
-
-    from datasets import Dataset, load_dataset  # noqa: PLC0415
 
     t0 = time.time()
     tasks: list[dict] = []
@@ -102,6 +100,8 @@ def main() -> None:
             )
 
     if args.gsm8k_n > 0:
+        from datasets import load_dataset  # noqa: PLC0415
+
         gsm_ds = load_dataset("openai/gsm8k", "main", split="train")
         stride = max(1, len(gsm_ds) // args.gsm8k_n)
         for i in range(args.gsm8k_n):
@@ -124,6 +124,8 @@ def main() -> None:
             )
 
     if args.arc_n > 0:
+        from datasets import load_dataset  # noqa: PLC0415
+
         arc_ds = load_dataset("allenai/ai2_arc", "ARC-Challenge", split="train")
         stride = max(1, len(arc_ds) // args.arc_n)
         for i in range(args.arc_n):
@@ -204,7 +206,13 @@ def main() -> None:
 
     random.Random(42).shuffle(kept_rows)
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    if kept_rows:
+    if args.out.suffix == ".jsonl":
+        with args.out.open("w", encoding="utf-8") as fh:
+            for row in kept_rows:
+                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+    elif kept_rows:
+        from datasets import Dataset  # noqa: PLC0415
+
         Dataset.from_list(kept_rows).to_parquet(str(args.out))
 
     summary = {
