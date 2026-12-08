@@ -20,9 +20,13 @@ from brief import tasks  # noqa: E402
 from brief.build_sets import build  # noqa: E402
 from brief.build_train import (  # noqa: E402
     completion_files,
+    has_prompt_leak,
+    make_cross_mode_thinking_records,
     require_train_only,
     select_reliable,
     select_shortest,
+    strip_gemma_thought_prefix,
+    to_groups,
     to_row,
 )
 from brief.compare import item_scores, paired_difference, reply_scores  # noqa: E402
@@ -35,8 +39,16 @@ from brief.regress import (  # noqa: E402
     passes,
     tool_items,
 )
-from brief.run_eval import SAMPLING, ServedBackend, load_items  # noqa: E402
-from brief.scoring import BUDGETS, extract_answer, is_correct, split_completion, summarize  # noqa: E402
+from brief.run_eval import SAMPLING, RawServedBackend, ServedBackend, load_items  # noqa: E402
+from brief.scoring import (  # noqa: E402
+    BUDGETS,
+    budget_reward,
+    extract_answer,
+    extract_last_number,
+    is_correct,
+    split_completion,
+    summarize,
+)
 from brief.tasks import (  # noqa: E402
     EVAL_FAMILIES,
     FAMILIES,
@@ -428,3 +440,187 @@ def test_served_backend_sends_the_eval_sampling_and_leaves_the_end_token_out_of_
     for body in seen:
         assert body["chat_template_kwargs"] == {"enable_thinking": False} and body["max_tokens"] == 50
         assert all(body[key] == SAMPLING[key] for key in ("temperature", "top_p", "top_k"))
+
+
+def test_budget_reward_and_accuracy_floor():
+    for b in BUDGETS:
+        expected = sum(b <= lim for lim in BUDGETS) / len(BUDGETS)
+        assert budget_reward(True, b, accuracy_floor=0.0) == pytest.approx(expected)
+    assert budget_reward(False, 32, accuracy_floor=0.5) == 0.0
+    assert budget_reward(True, 2048, accuracy_floor=0.5) > 0.5
+    assert budget_reward(True, 64, accuracy_floor=0.5) == pytest.approx(1.0)
+    assert budget_reward(True, 128, accuracy_floor=0.5) > budget_reward(True, 256, accuracy_floor=0.5)
+    assert extract_last_number("12 * 3 = 36, so 36 apples.") == "36"
+    assert is_correct(extract_last_number("Final: 1,250"), "1250", "number")
+
+
+def test_raw_served_backend_splits_thinking_and_visible_tokens():
+    eos, open_id, close_id = 99, 10, 11
+    replies = {
+        1: ([open_id, 2, 3, close_id, 4, 5, eos], "stop"),
+        2: ([open_id, 2, 3, 4], "length"),
+        3: ([4, 5], "stop"),  # stop without trailing eos id
+    }
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            ids, finish = replies[body["prompt"][0]]
+            payload = json.dumps({"choices": [{"token_ids": ids, "finish_reason": finish}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *args):
+            pass
+
+    class Tok:
+        def encode(self, text, add_special_tokens):
+            return [int(text)]
+
+        def decode(self, ids, skip_special_tokens):
+            return " ".join(str(i) for i in ids if not (skip_special_tokens and i in (eos, open_id, close_id)))
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        backend = object.__new__(RawServedBackend)
+        backend.args = argparse.Namespace(
+            base_url=f"http://127.0.0.1:{server.server_port}/v1", batch_size=2, served_model="m"
+        )
+        backend.tok, backend.eos_ids, backend.open_id, backend.close_id = Tok(), {eos}, open_id, close_id
+        backend.render = lambda item: item["prompt"]
+        out = backend.generate([{"prompt": "1"}, {"prompt": "2"}, {"prompt": "3"}], seed=0, max_new_tokens=64)
+    finally:
+        server.shutdown()
+    assert [
+        (o["reasoning"], o["text"], o["thinking_tokens"], o["completion_tokens"], o["truncated"]) for o in out
+    ] == [
+        ("2 3", "4 5", 4, 6, False),
+        ("2 3 4", "", 4, 4, True),
+        ("", "4 5", 0, 2, False),
+    ]
+
+
+def test_dual_mode_grpo_groups_and_filters():
+    assert strip_gemma_thought_prefix("thought\n2+2=4") == "2+2=4"
+    assert strip_gemma_thought_prefix("thought") == ""
+    assert has_prompt_leak({"text": "Answer: 4", "reasoning": "The instruction says as few tokens as possible"})
+    assert not has_prompt_leak({"text": "2+2=4\nAnswer: 4", "reasoning": "2+2=4"})
+
+    def rec(item_id, mode, tokens, correct, truncated=False, text="Answer: 4", reasoning="thought\n2+2=4"):
+        return {
+            "id": item_id,
+            "family": "arith_chain",
+            "level": 1,
+            "prompt": "What is 2+2?",
+            "text": text,
+            "reasoning": reasoning if mode == "on" else "",
+            "completion_tokens": tokens,
+            "thinking_tokens": tokens - 5 if mode == "on" else 0,
+            "correct": correct,
+            "truncated": truncated,
+            "mode": mode,
+            "source": "s",
+        }
+
+    records = [
+        rec("p1", "off", 60, True, text="2+2=4\nAnswer: 4"),
+        rec("p1", "off", 300, True, text="step by step 2+2=4\nAnswer: 4"),
+        rec("p1", "off", 90, False, text="2+2=5\nAnswer: 5"),
+        rec("p1", "on", 80, True, text="Answer: 4", reasoning="thought\n2+2=4"),
+        rec("p1", "on", 2049, False, truncated=True, text="", reasoning="thought\nlong ramble..."),
+        rec("p1", "on", 50, True, text="Answer: 4", reasoning="thought\nThe instruction says as few tokens"),
+    ]
+    groups = to_groups(records, accuracy_floor=0.5, max_tokens=1536, keep_truncated=True, drop_prompt_leaks=True)
+    assert len(groups) == 2
+    by_len = {len(g["prompt"]): g for g in groups}
+    off_g, on_g = by_len[1], by_len[2]
+    assert len(off_g["completions"]) == 3 and 0.0 in off_g["rewards"]
+    assert on_g["prompt"][0] == {"role": "system", "content": "<|think|>"}
+    # Prompt-leaking thinking-on reply was dropped; truncated 2049-token failure was kept with reward 0.0
+    assert len(on_g["completions"]) == 2
+    assert sorted(on_g["rewards"])[0] == 0.0 and sorted(on_g["rewards"])[1] > 0.5
+    assert on_g["completions"][0][0]["reasoning"] == "2+2=4"
+
+    cross = make_cross_mode_thinking_records([rec("p1", "off", 60, True, text="2+2=4\nAnswer: 4")])
+    assert len(cross) == 1 and cross[0]["mode"] == "on"
+    assert strip_gemma_thought_prefix(cross[0]["reasoning"]) == "2+2=4"
+    assert cross[0]["text"] == "Answer: 4"
+
+    # Leaked thinking tokens in thinking-off are dropped; skipped thought in thinking-on gets reward 0.0.
+    leaked_off = {**rec("p2", "off", 90, True, text="Answer: 4"), "thinking_tokens": 80, "reasoning": "2+2=4"}
+    clean_off = rec("p2", "off", 100, True, text="2+2=4\nAnswer: 4")
+    wrong_off = rec("p2", "off", 80, False, text="Answer: 5")
+    skipped_on = {**rec("p2", "on", 10, True, text="Answer: 4"), "thinking_tokens": 0, "reasoning": ""}
+    good_on = {**rec("p2", "on", 80, True, text="Answer: 4"), "thinking_tokens": 70, "reasoning": "thought\n2+2=4"}
+    g2 = to_groups([leaked_off, clean_off, wrong_off, skipped_on, good_on], accuracy_floor=0.5, max_tokens=1536)
+    g2_off = next(g for g in g2 if len(g["prompt"]) == 1)
+    g2_on = next(g for g in g2 if len(g["prompt"]) == 2)
+    assert len(g2_off["completions"]) == 2  # leaked_off dropped
+    assert sorted(g2_on["rewards"])[0] == 0.0 and sorted(g2_on["rewards"])[1] > 0.5
+
+    # Exact discrete budget reward ties same-bucket correct replies so z-norm never amplifies within-bucket jitter.
+    same_bucket = [rec("p3", "off", 140, True, text="a\nAnswer: 4"), rec("p3", "off", 180, True, text="b\nAnswer: 4")]
+    cross_bucket = [rec("p4", "off", 110, True, text="a\nAnswer: 4"), rec("p4", "off", 180, True, text="b\nAnswer: 4")]
+    assert to_groups(same_bucket, accuracy_floor=0.65, discrete_reward=True) == []
+    assert len(to_groups(cross_bucket, accuracy_floor=0.65, discrete_reward=True)) == 1
+
+
+def test_gemma4_dual_mode_template_matches_hub_prompt_for_both_modes():
+    transformers = pytest.importorskip("transformers")
+    try:
+        hub = transformers.AutoTokenizer.from_pretrained("google/gemma-4-26B-A4B-it")
+        dual = transformers.AutoTokenizer.from_pretrained("google/gemma-4-26B-A4B-it")
+    except OSError:
+        pytest.skip("Gemma 4 tokenizer is not reachable")
+    template = (Path(__file__).resolve().parents[1] / "templates" / "gemma4-dual-mode.jinja").read_text(
+        encoding="utf-8"
+    )
+    dual.chat_template = template
+
+    user = [{"role": "user", "content": "What is 2+2?"}]
+    p_off_hub = hub.apply_chat_template(user, tokenize=False, add_generation_prompt=True, enable_thinking=False)
+    p_off_dual = dual.apply_chat_template(user, tokenize=False, add_generation_prompt=True)
+    assert p_off_dual == p_off_hub
+    r_off = dual.apply_chat_template([*user, {"role": "assistant", "content": "Answer: 4"}], tokenize=False)
+    assert r_off == p_off_hub + "Answer: 4<turn|>\n"
+    assert r_off.startswith(dual.apply_chat_template(user, tokenize=False))
+
+    think_prompt = [{"role": "system", "content": "<|think|>"}, *user]
+    p_on_hub = hub.apply_chat_template(user, tokenize=False, add_generation_prompt=True, enable_thinking=True)
+    p_on_dual = dual.apply_chat_template(think_prompt, tokenize=False, add_generation_prompt=True)
+    assert p_on_dual == p_on_hub
+    r_on = dual.apply_chat_template(
+        [*think_prompt, {"role": "assistant", "reasoning": "2+2=4", "content": "Answer: 4"}], tokenize=False
+    )
+    assert r_on == p_on_hub + "<|channel>thought\n2+2=4<channel|>Answer: 4<turn|>\n"
+    assert r_on.startswith(dual.apply_chat_template(think_prompt, tokenize=False))
+
+
+def test_compose_lora_matches_sum_of_stage1_and_stage2_deltas():
+    torch = pytest.importorskip("torch")
+    from brief.compose_lora import compose_state_dicts  # noqa: PLC0415
+
+    torch.manual_seed(0)
+    a1, b1 = torch.randn(4, 10), torch.randn(8, 4)
+    a2, b2 = torch.randn(6, 10), torch.randn(8, 6)
+    sd1 = {"layer.q_proj.lora_A.weight": a1, "layer.q_proj.lora_B.weight": b1}
+    sd2 = {"layer.q_proj.lora_A.weight": a2, "layer.q_proj.lora_B.weight": b2}
+    cfg1 = {"r": 4, "lora_alpha": 8, "base_model_name_or_path": "base"}
+    cfg2 = {"r": 6, "lora_alpha": 18, "base_model_name_or_path": "merged"}
+    out_sd, out_cfg = compose_state_dicts(sd1, sd2, cfg1, cfg2)
+    assert out_cfg["r"] == 10 and out_cfg["base_model_name_or_path"] == "base"
+    expected = (8 / 4) * (b1 @ a1) + (18 / 6) * (b2 @ a2)
+    actual = (out_cfg["lora_alpha"] / out_cfg["r"]) * (
+        out_sd["layer.q_proj.lora_B.weight"] @ out_sd["layer.q_proj.lora_A.weight"]
+    )
+    assert torch.allclose(actual, expected, atol=1e-5)
+
+    w_sd, w_cfg = compose_state_dicts(sd1, sd2, cfg1, cfg2, weight_first=0.6, weight_second=0.4)
+    expected_w = 0.6 * (8 / 4) * (b1 @ a1) + 0.4 * (18 / 6) * (b2 @ a2)
+    actual_w = (w_cfg["lora_alpha"] / w_cfg["r"]) * (
+        w_sd["layer.q_proj.lora_B.weight"] @ w_sd["layer.q_proj.lora_A.weight"]
+    )
+    assert torch.allclose(actual_w, expected_w, atol=1e-5)

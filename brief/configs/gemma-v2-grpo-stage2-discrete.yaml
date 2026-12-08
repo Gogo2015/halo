@@ -1,0 +1,74 @@
+# Stage 2 On-Policy Offline GRPO (Discrete-Budget REINFORCE) on Gemma 4 26B-A4B (from merged Stage 1 terse96).
+# Uses exact discrete budget-bucket rewards (--discrete-reward), automatically dropping 1,147 within-bucket
+# length-jitter groups so z_norm focuses on real accuracy failures (28.3% of groups) and genuine budget-bucket jumps.
+# Same LoRA scaling (r=32, alpha=64) as Stage 1 for exact composition into one r=64 PEFT adapter on base Gemma 4.
+# Launch: halo launch grpo/offline brief/configs/gemma-v2-grpo-stage2-discrete.yaml -n 1 --output_dir=<dir> --report_to=none
+
+# --- Model (merged Stage 1 SFT; also acts as live KL reference via PEFT disable_adapter) ---
+model_name_or_path: /mnt/halo/checkpoints/gemma-v2-stage1-terse96-merged
+moe_balancing: none
+
+# --- Attention ---
+attn_implementation: sdpa
+
+# --- Dataset ---
+dataset:
+- /mnt/halo/data/gemma-v2-r2-discrete_grpo.jsonl
+
+# --- LoRA: attention + dense shared MLP (matches Stage 1 targets & alpha/r=2.0 for exact composition) ---
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- mlp.gate_proj
+- mlp.up_proj
+- mlp.down_proj
+
+# --- Offline GRPO (discrete-budget on-policy REINFORCE, strong KL anchor) ---
+advantage_method: z_norm
+best_completion_emphasis: 1.5
+loss_type: grpo
+policy_gradient_formulation: reinforce
+kl_beta: 0.06
+initial_min_log_prob: -0.70
+min_log_prob: -1.20
+drop_degenerate_groups: true
+max_prompt_length: 768
+max_completion_length: 1536
+use_chunked_grpo_logprobs: true
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 32
+gradient_checkpointing: true
+num_train_epochs: 1
+learning_rate: 1.5e-05
+max_grad_norm: 0.5
+lr_scheduler_type: cosine
+warmup_steps: 10
+seed: 0
+
+# --- Checkpointing ---
+save_strategy: steps
+save_steps: 40
+save_total_limit: 10
+save_only_model: true
+eval_strategy: "no"
+generate_eval_examples: false
+output_dir: checkpoints/gemma-v2-grpo-stage2-discrete
+
+# --- Logging ---
+logging_steps: 5
+report_to: none
+remove_unused_columns: false
+dataloader_num_workers: 2
+
+# --- Tokens & chat template ---
+chat_template: brief/templates/gemma4-dual-mode.jinja
+force_chat_template: true
+pad_token: <pad>

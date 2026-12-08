@@ -1,0 +1,28 @@
+{#- Dual-mode training template for Gemma 4: supports both thinking-off and thinking-on rows in one dataset.
+    - Thinking-off row: prompt is [{"role": "user", "content": ...}], assistant is {"role": "assistant", "content": ...}.
+      Renders the empty closed thought channel after <|turn>model\n, matching the hub's enable_thinking=False prompt.
+    - Thinking-on row: prompt is [{"role": "system", "content": "<|think|>"}, {"role": "user", "content": ...}],
+      assistant is {"role": "assistant", "reasoning": ..., "content": ...}.
+      Renders the hub's enable_thinking=True system turn and thought channel verbatim. -#}
+{{- bos_token -}}
+{%- set is_think = messages and messages[0]['role'] == 'system' and messages[0]['content'] == '<|think|>' -%}
+{%- for message in messages -%}
+    {%- if message['role'] == 'assistant' -%}
+        {%- if is_think -%}
+            {{- '<|turn>model\n<|channel>thought\n' + (message.get('reasoning') or '') + '<channel|>' + message['content'] | trim + '<turn|>\n' -}}
+        {%- else -%}
+            {{- '<|turn>model\n<|channel>thought\n<channel|>' + message['content'] | trim + '<turn|>\n' -}}
+        {%- endif -%}
+    {%- elif message['role'] == 'system' and message['content'] == '<|think|>' -%}
+        {{- '<|turn>system\n<|think|>\n<turn|>\n' -}}
+    {%- else -%}
+        {{- '<|turn>' + message['role'] + '\n' + message['content'] | trim + '<turn|>\n' -}}
+    {%- endif -%}
+{%- endfor -%}
+{%- if add_generation_prompt -%}
+    {%- if is_think -%}
+        {{- '<|turn>model\n' -}}
+    {%- else -%}
+        {{- '<|turn>model\n<|channel>thought\n<channel|>' -}}
+    {%- endif -%}
+{%- endif -%}

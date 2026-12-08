@@ -25,16 +25,34 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from brief.scoring import BUDGETS, across_seeds, extract_answer, is_correct, split_completion, summarize  # noqa: E402
+from brief.scoring import (  # noqa: E402
+    BUDGETS,
+    across_seeds,
+    extract_answer,
+    extract_last_number,
+    is_correct,
+    split_completion,
+    summarize,
+)
 from brief.tasks import EVAL_FAMILIES, FAMILIES, LEVELS, TRAIN_FAMILIES, make_items  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 SAMPLING = {"do_sample": True, "temperature": 1.0, "top_p": 0.95, "top_k": 64}
+SERVED_SAMPLING = {
+    "temperature": SAMPLING["temperature"],
+    "top_p": SAMPLING["top_p"],
+    "top_k": SAMPLING["top_k"],
+    "min_p": 0.0,
+    "repetition_penalty": 1.0,
+}
 THOUGHT_OPEN, THOUGHT_CLOSE = "<|channel>", "<channel|>"  # Gemma 4 opens and closes its reasoning channel with these
 
 
 def load_items(args) -> list[dict]:
-    if args.fresh_seed is not None:
+    if getattr(args, "items_file", None):
+        with Path(args.items_file).open(encoding="utf-8") as fh:
+            items = [json.loads(line) for line in fh]
+    elif args.fresh_seed is not None:
         families = TRAIN_FAMILIES if args.set == "infamily_test" else EVAL_FAMILIES
         if args.families:
             families = {name: FAMILIES[name] for name in args.families}
@@ -157,6 +175,84 @@ class HFBackend:
         ]
 
 
+def post_json(url: str, body: dict) -> dict:
+    request = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=3600) as response:  # noqa: S310 - the address is the caller's
+        return json.load(response)
+
+
+def ask_each(ask, items, seed, max_new_tokens, in_flight: int) -> list:
+    with ThreadPoolExecutor(in_flight) as pool:
+        return list(
+            pool.map(
+                lambda numbered: ask(numbered[1], seed * 1_000_000 + numbered[0], max_new_tokens), enumerate(items)
+            )
+        )
+
+
+class RawServedBackend:
+    """A model behind vLLM's completions endpoint, using token IDs directly so thinking-on, thinking-off, effort
+    templates, and token counting match HFBackend identically at vLLM speed."""
+
+    def __init__(self, args):
+        from transformers import AutoTokenizer, GenerationConfig  # noqa: PLC0415
+
+        self.args = args
+        self.tok = AutoTokenizer.from_pretrained(args.model)
+        if args.chat_template:
+            self.tok.chat_template = Path(args.chat_template).read_text(encoding="utf-8")
+        eos = GenerationConfig.from_pretrained(args.model).eos_token_id
+        self.eos_ids = set(eos if isinstance(eos, list) else [eos])
+        self.open_id, self.close_id = (
+            t if isinstance(t, int) and t != self.tok.unk_token_id else None
+            for t in map(self.tok.convert_tokens_to_ids, (THOUGHT_OPEN, THOUGHT_CLOSE))
+        )
+
+    def render(self, item) -> str:
+        kwargs = {"enable_thinking": self.args.thinking == "on"}
+        if self.args.effort != "none":
+            kwargs["reasoning_effort"] = self.args.effort
+        system = [{"role": "system", "content": self.args.system_prompt}] if self.args.system_prompt else []
+        return self.tok.apply_chat_template(
+            [*system, {"role": "user", "content": item["prompt"]}],
+            tokenize=False,
+            add_generation_prompt=True,
+            **kwargs,
+        )
+
+    def ask_prompt(self, prompt_text: str, seed: int, max_new_tokens: int):
+        body = {
+            "model": self.args.served_model,
+            "prompt": self.tok.encode(prompt_text, add_special_tokens=False),
+            "max_tokens": max_new_tokens,
+            "seed": seed,
+            **SERVED_SAMPLING,
+            "stop_token_ids": sorted(self.eos_ids),
+            "return_token_ids": True,
+        }
+        choice = post_json(f"{self.args.base_url}/completions", body)["choices"][0]
+        ids = choice["token_ids"]
+        if choice["finish_reason"] != "length" and not self.eos_ids.intersection(ids):
+            ids = [*ids, min(self.eos_ids)]
+        return split_completion(ids, self.eos_ids, self.open_id, self.close_id)
+
+    def generate_prompts(self, prompts, seed, max_new_tokens):
+        return ask_each(self.ask_prompt, prompts, seed, max_new_tokens, self.args.batch_size)
+
+    def generate(self, items, seed, max_new_tokens):
+        rows = self.generate_prompts([self.render(item) for item in items], seed, max_new_tokens)
+        return [
+            {
+                "text": self.tok.decode(visible, skip_special_tokens=True),
+                "reasoning": self.tok.decode(thought, skip_special_tokens=True),
+                "completion_tokens": len(thought) + len(visible),
+                "thinking_tokens": len(thought),
+                "truncated": truncated,
+            }
+            for thought, visible, truncated in rows
+        ]
+
+
 class ServedBackend:
     """A model behind an OpenAI-compatible chat endpoint (vLLM), thinking off. The server renders the prompt and
     counts the tokens, and ``--batch-size`` is the number of requests in flight. Its ``usage`` figure counts the
@@ -172,20 +268,10 @@ class ServedBackend:
             "messages": [*system, {"role": "user", "content": item["prompt"]}],
             "max_tokens": max_new_tokens,
             "seed": seed,
-            "temperature": SAMPLING["temperature"],
-            "top_p": SAMPLING["top_p"],
-            "top_k": SAMPLING["top_k"],
-            "min_p": 0.0,
-            "repetition_penalty": 1.0,
+            **SERVED_SAMPLING,
             "chat_template_kwargs": {"enable_thinking": False},
         }
-        request = urllib.request.Request(
-            f"{self.args.base_url}/chat/completions",
-            data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json"},
-        )
-        with urllib.request.urlopen(request, timeout=3600) as response:  # noqa: S310 - the address is the caller's
-            reply = json.load(response)
+        reply = post_json(f"{self.args.base_url}/chat/completions", body)
         choice = reply["choices"][0]
         if choice["message"].get("reasoning"):
             raise RuntimeError("the server returned reasoning for a request with thinking off")
@@ -199,13 +285,7 @@ class ServedBackend:
         }
 
     def generate(self, items, seed, max_new_tokens):
-        with ThreadPoolExecutor(self.args.batch_size) as pool:  # one request seed per (sampling seed, item)
-            return list(
-                pool.map(
-                    lambda numbered: self.ask(numbered[1], seed * 1_000_000 + numbered[0], max_new_tokens),
-                    enumerate(items),
-                )
-            )
+        return ask_each(self.ask, items, seed, max_new_tokens, self.args.batch_size)
 
 
 def main() -> None:
@@ -213,6 +293,7 @@ def main() -> None:
     ap.add_argument("--model", required=True, help="Hub ID or path of the base model")
     ap.add_argument("--adapter", default=None, help="PEFT adapter: Hub ID or path")
     ap.add_argument("--set", default="eval_test", choices=["eval_dev", "eval_test", "infamily_test"])
+    ap.add_argument("--items-file", default=None, help="JSONL file of items to score instead of --set / --fresh-seed")
     ap.add_argument("--fresh-seed", type=int, default=None, help="generate new items instead of reading the fixed set")
     ap.add_argument("--per-cell", type=int, default=20, help="fresh items per (family, level)")
     ap.add_argument("--levels", type=int, nargs="+", default=list(LEVELS), help="levels of the fresh items")
@@ -243,34 +324,41 @@ def main() -> None:
         "reply that uses the whole budget, and no metric reads anything longer",
     )
     ap.add_argument("--batch-size", type=int, default=16)
-    ap.add_argument("--backend", default="hf", choices=["hf", "served", "mock"])
+    ap.add_argument("--backend", default="hf", choices=["hf", "served", "served_raw", "mock"])
     ap.add_argument("--base-url", default="http://127.0.0.1:8000/v1", help="the served backend's endpoint")
     ap.add_argument("--served-model", default=None, help="model name the server answers to; --model when omitted")
+    ap.add_argument("--name", default=None, help="override the model/adapter prefix in the output directory name")
     ap.add_argument("--out", default="/tmp/brief_eval", help="directory for completions and the summary")
     args = ap.parse_args()
     if args.fresh_seed is None and (args.families or args.levels != list(LEVELS)):
         ap.error("--levels and --families shape fresh items, so they need --fresh-seed")
     if args.backend == "served" and (args.thinking == "on" or args.adapter or args.chat_template):
         ap.error("the served backend scores thinking off; the server holds the adapter and the chat template")
+    if args.backend == "served_raw" and args.adapter:
+        ap.error("a served backend's server holds the adapter")
     args.served_model = args.served_model or args.model
 
     items = load_items(args)
-    backends = {"mock": MockBackend, "served": lambda: ServedBackend(args), "hf": lambda: HFBackend(args)}
+    backends = {
+        "mock": MockBackend,
+        "served": lambda: ServedBackend(args),
+        "served_raw": lambda: RawServedBackend(args),
+        "hf": lambda: HFBackend(args),
+    }
     backend = backends[args.backend]()
     fresh = f"fresh{args.fresh_seed}" + ("_train" if args.set == "infamily_test" else "")
+    set_label = Path(args.items_file).stem if args.items_file else (args.set if args.fresh_seed is None else fresh)
     # an adapter is named by its last two path parts: the run and its checkpoint
-    name = "-".join(Path(args.adapter).parts[-2:]) if args.adapter else Path(args.model).name
-    tag = "-".join(
-        [name, args.set if args.fresh_seed is None else fresh, f"think_{args.thinking}", f"effort_{args.effort}"]
-    )
+    name = args.name or ("-".join(Path(args.adapter).parts[-2:]) if args.adapter else Path(args.model).name)
+    tag = "-".join([name, set_label, f"think_{args.thinking}", f"effort_{args.effort}"])
     if args.system_prompt:  # the summary holds the text; the directory name only keeps two prompts apart
         tag += f"-sys_{hashlib.sha256(args.system_prompt.encode()).hexdigest()[:8]}"
     if args.families or args.levels != list(LEVELS):
         tag += "-L" + "_".join(map(str, args.levels)) + ("-" + "_".join(args.families) if args.families else "")
     if args.limit:  # a slice must not overwrite the full run of the same model
         tag += f"-n{args.limit}"
-    if args.backend == "served":  # the same model scored through another engine is another run
-        tag += "-served"
+    if args.backend.startswith("served"):  # the same model scored through another engine is another run
+        tag += f"-{args.backend}"
     if args.ids:
         tag += f"-ids_{hashlib.sha256(' '.join(sorted(args.ids)).encode()).hexdigest()[:8]}"
     out_dir = Path(args.out) / tag
@@ -282,7 +370,9 @@ def main() -> None:
         generations = backend.generate(items, seed, args.max_new_tokens)
         records = []
         for item, gen in zip(items, generations, strict=True):
-            predicted = extract_answer(gen["text"])
+            predicted = (
+                extract_last_number(gen["text"]) if item["answer_type"] == "number" else extract_answer(gen["text"])
+            )
             records.append(
                 {
                     **{k: item[k] for k in ("id", "family", "level", "prompt", "answer", "answer_type")},

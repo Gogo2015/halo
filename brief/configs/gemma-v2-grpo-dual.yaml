@@ -1,0 +1,70 @@
+# Dual-mode Offline GRPO (thinking-off + thinking-on) on Gemma 4 26B-A4B: attention + dense shared MLP LoRA (r=32).
+# Accuracy-prioritized budget reward (0 for wrong/truncated, 0.5 + 0.5*budget_reward for correct),
+# per-completion GRPO normalization, KL anchor (kl_beta=0.03), and 32 completions per optimizer step.
+# Launch: halo launch grpo/offline brief/configs/gemma-v2-grpo-dual.yaml -n 1 --output_dir=<dir> --report_to=none
+
+# --- Model ---
+model_name_or_path: google/gemma-4-26B-A4B-it
+moe_balancing: none
+
+# --- Attention ---
+attn_implementation: sdpa
+
+# --- Dataset ---
+dataset:
+- /mnt/halo/data/gemma-v2-r1_grpo.jsonl
+
+# --- LoRA: attention + dense shared MLP (plain PEFT adapter, loads in PeftModel and vLLM) ---
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- mlp.gate_proj
+- mlp.up_proj
+- mlp.down_proj
+
+# --- Offline GRPO ---
+advantage_method: quantile_norm
+best_completion_emphasis: 1.5
+loss_type: grpo
+kl_beta: 0.03
+initial_min_log_prob: -0.5
+drop_degenerate_groups: true
+max_prompt_length: 768
+max_completion_length: 1536
+use_chunked_grpo_logprobs: true
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 32
+gradient_checkpointing: true
+num_train_epochs: 1
+learning_rate: 2.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 15
+seed: 0
+
+# --- Checkpointing ---
+save_strategy: steps
+save_steps: 100
+save_total_limit: 10
+save_only_model: true
+eval_strategy: "no"
+generate_eval_examples: false
+output_dir: checkpoints/gemma-v2-grpo-dual
+
+# --- Logging ---
+logging_steps: 5
+report_to: none
+remove_unused_columns: false
+dataloader_num_workers: 2
+
+# --- Tokens & chat template ---
+chat_template: brief/templates/gemma4-dual-mode.jinja
+force_chat_template: true
+pad_token: <pad>

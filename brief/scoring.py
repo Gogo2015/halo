@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import math
 import re
 import statistics
 
 BUDGETS = (64, 128, 256, 512, 1024, 2048)
 _ANSWER = re.compile(r"answer\s*:\s*(.+)", re.IGNORECASE)
 _NUMBER = re.compile(r"^-?\d[\d,]*(?:\.\d+)?")
+_ANY_NUMBER = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
 
 
 def split_completion(
@@ -39,11 +41,17 @@ def extract_answer(text: str) -> str | None:
     return value.strip().strip("*`'\"$ ").rstrip(".").strip("*`'\"$ ")
 
 
+def extract_last_number(text: str) -> str | None:
+    """The last number appearing in ``text``, matching regress.py's GSM8K scorer."""
+    found = _ANY_NUMBER.findall(text)
+    return found[-1] if found else None
+
+
 def is_correct(predicted: str | None, gold: str, answer_type: str) -> bool:
     if predicted is None:
         return False
     pred = predicted.strip()
-    if answer_type == "int":
+    if answer_type in ("int", "number"):
         match = _NUMBER.match(pred.replace("−", "-"))
         if not match:
             return False
@@ -60,6 +68,23 @@ def is_correct(predicted: str | None, gold: str, answer_type: str) -> bool:
         return pred[:10] == gold
     # "str": a name, a weekday or a digit string in another base
     return re.sub(r"[^a-z0-9]", "", pred.lower()) == re.sub(r"[^a-z0-9]", "", gold.lower())
+
+
+def budget_reward(
+    correct: bool, completion_tokens: int, accuracy_floor: float = 0.0, *, discrete: bool = False
+) -> float:
+    """Reward for offline GRPO: 0 for a wrong or truncated reply; for a correct reply, ``accuracy_floor`` plus
+    ``(1 - accuracy_floor)`` times the ``budget_avg_acc`` share (continuous log-length when ``discrete=False``, or the
+    exact discrete budget-bucket average when ``discrete=True``, which ties same-bucket replies so z-norm never
+    amplifies tiny within-bucket length jitter into accuracy-destroying compression)."""
+    if not correct:
+        return 0.0
+    if discrete:
+        budget_share = sum(completion_tokens <= b for b in BUDGETS) / len(BUDGETS)
+    else:
+        doublings_left = math.log2(2 * BUDGETS[-1]) - math.log2(max(completion_tokens, 1))
+        budget_share = min(1.0, max(0.0, doublings_left / len(BUDGETS)))
+    return accuracy_floor + (1.0 - accuracy_floor) * budget_share
 
 
 def summarize(records: list[dict]) -> dict:

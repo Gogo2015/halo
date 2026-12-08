@@ -1,0 +1,74 @@
+# 3x-scaled Dual-mode Privileged-Context Self-Distillation (SDPG) on pure direct+be_brief targets (fresh4004 + fresh5005).
+# ~6,000+ dual-mode rows from 3,240 unique TRAIN_FAMILIES L1-L8 problems; zero terse, zero GSM8K, zero verbose fallback.
+# Launch: halo launch self-distill brief/configs/gemma-v2-direct-3x-sdpg.yaml -n 1 --output_dir=<dir> --report_to=none
+
+# --- Model ---
+model_name_or_path: google/gemma-4-26B-A4B-it
+moe_balancing: none
+
+# --- Attention ---
+attn_implementation: sdpa
+
+# --- Dataset ---
+dataset:
+- /mnt/halo/data/gemma-v2-direct-3x-sdpg.jsonl
+conversation_field: messages
+sdpg_answer_field: answer
+
+# --- Self-Distillation (SDPG / OPD) ---
+sdpg_hint_template: "\n\nSolve accurately in minimal tokens. Show only essential numbers and operations on short lines, no words or formatting. The correct answer is {answer}."
+sdpg_loss: jensen_shannon
+sdpg_jsd_beta: 0.5
+sdpg_beta_base: 2.0
+sdpg_beta_warmup_steps: 10
+sdpg_beta_decay_steps: 0
+opd_exclude_eos: true
+reference_kl_coef: 0.0
+use_chunked_distillation_loss: true
+
+# --- LoRA: attention + dense shared MLP ---
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_dropout: 0.05
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- mlp.gate_proj
+- mlp.up_proj
+- mlp.down_proj
+
+# --- Training ---
+train_on_completions_only: true
+max_length: 1792
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 32
+gradient_checkpointing: true
+num_train_epochs: 1.5
+learning_rate: 3.5e-05
+weight_decay: 0.01
+lr_scheduler_type: cosine
+warmup_steps: 10
+seed: 0
+
+# --- Checkpointing ---
+save_strategy: steps
+save_steps: 95
+save_total_limit: 4
+save_only_model: true
+eval_strategy: "no"
+output_dir: checkpoints/gemma-v2-direct-3x-sdpg
+
+# --- Logging ---
+logging_steps: 5
+report_to: none
+remove_unused_columns: false
+dataloader_num_workers: 2
+
+# --- Tokens & chat template ---
+chat_template: brief/templates/gemma4-dual-mode.jinja
+force_chat_template: true
+assistant_message_template: "<|turn>model\n"
+pad_token: <pad>

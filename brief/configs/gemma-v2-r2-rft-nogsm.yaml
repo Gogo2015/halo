@@ -1,0 +1,62 @@
+# Iterative Rejection-Sampled SFT (RFT) on 4/4-reliable natural dual-mode on-policy rollouts (TRAIN_FAMILIES L1-L8).
+# Every row is the shortest of 4/4-correct rollouts from Stage 1 with natural (non-cross-mode) thinking-off & thinking-on
+# trajectories (eliminating cross-mode <channel|> bleed) and gentle 2-epoch schedule (preserves MMLU & general fluency).
+# Launch: halo launch sft brief/configs/gemma-v2-r2-rft-nogsm.yaml -n 1 --output_dir=<dir> --report_to=none
+
+# --- Model ---
+model_name_or_path: google/gemma-4-26B-A4B-it
+moe_balancing: none
+
+# --- Dataset ---
+dataset:
+- /mnt/halo/data/gemma-v2-r2-rft-nogsm_sft.jsonl
+conversation_field: messages
+
+# --- Attention ---
+attn_implementation: sdpa
+
+# --- LoRA: attention + dense shared MLP ---
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_dropout: 0.05
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- mlp.gate_proj
+- mlp.up_proj
+- mlp.down_proj
+
+# --- Training (2 epochs, gentle LR to prevent overfit & preserve MMLU) ---
+packing: true
+max_length: 2048
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 8
+gradient_checkpointing: true
+num_train_epochs: 2
+learning_rate: 4.0e-05
+weight_decay: 0.01
+lr_scheduler_type: cosine
+warmup_steps: 10
+seed: 0
+
+# --- Checkpointing ---
+save_strategy: epoch
+save_total_limit: 2
+save_only_model: true
+eval_strategy: "no"
+output_dir: checkpoints/gemma-v2-r2-rft-nogsm
+
+# --- Logging ---
+logging_steps: 5
+report_to: none
+remove_unused_columns: false
+dataloader_num_workers: 2
+
+# --- Tokens & chat template ---
+chat_template: brief/templates/gemma4-dual-mode.jinja
+force_chat_template: true
+assistant_message_template: "<|turn>model\n"
+pad_token: <pad>

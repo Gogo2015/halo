@@ -33,7 +33,8 @@ MODEL = "google/gemma-4-26B-A4B-it"
 BRIEF = Path(__file__).resolve().parent
 SERVED_NAME = "served"  # the name the vLLM server answers to
 
-app = modal.App("halo-brief")
+app = modal.App("halo-brief-gemma")
+EVAL_OUT = "/mnt/halo/brief_eval_gemma"
 image = (
     modal.Image.from_registry("public.ecr.aws/whitecircle/halo:hopper-1.3.0")
     .entrypoint([])
@@ -64,13 +65,16 @@ serve_image = (
     .env({"HF_HOME": "/mnt/halo/hf"})
     .add_local_dir(BRIEF, "/opt/brief_eval/brief", ignore=["__pycache__", "*.pyc"])
 )
-# $1 is the model, the rest goes to run_eval.py. The server is launched as Halo's compose file launches it.
+# $1 is the model, $2 a JSON list of run_eval.py argument lists, $3 extra vLLM flags, $4 output directory.
 SERVE_SCRIPT = f"""
 exec 2>&1
-model=$1; shift
-mkdir -p /mnt/halo/brief_eval
+model=$1
+runs=$2
+extra_flags=$3
+out_dir=${{4:-{EVAL_OUT}}}
+mkdir -p "$out_dir"
 vllm serve "$model" --served-model-name {SERVED_NAME} --port 8000 --dtype auto --moe-backend triton \\
-    --enable-prefix-caching --max-model-len 8192 --gpu-memory-utilization 0.9 > /tmp/vllm.log 2>&1 &
+    --enable-prefix-caching --max-model-len 8192 --gpu-memory-utilization 0.9 $extra_flags > /tmp/vllm.log 2>&1 &
 server=$!
 ready=0
 for _ in $(seq 240); do  # the weights take minutes to load
@@ -80,9 +84,40 @@ for _ in $(seq 240); do  # the weights take minutes to load
     then ready=1; break; fi
 done
 if [ $ready = 0 ]; then tail -c 6000 /tmp/vllm.log; exit 1; fi
-grep -E "vLLM API server version|moe|Model Runner" /tmp/vllm.log | head -8
-cd /opt/brief_eval && python3 brief/run_eval.py --model "$model" --backend served --served-model {SERVED_NAME} \\
-    "$@" --out /mnt/halo/brief_eval
+grep -E "vLLM API server version|moe|Model Runner|LoRA" /tmp/vllm.log | head -12
+cd /opt/brief_eval && python3 -u -c '
+import json, subprocess, sys
+shared = ["--model", sys.argv[1], "--served-model", "{SERVED_NAME}", "--out", sys.argv[3]]
+codes = [subprocess.call(["python3", "-u", "brief/run_eval.py", *shared, *argv]) for argv in json.loads(sys.argv[2])]
+sys.exit(max(codes))' "$model" "$runs" "$out_dir"
+status=$?
+kill $server
+sync /mnt/halo
+exit $status
+"""
+REGRESS_SERVE_SCRIPT = f"""
+exec 2>&1
+model=$1
+runs=$2
+extra_flags=$3
+out_dir=${{4:-/mnt/halo/brief_regress_gemma}}
+mkdir -p "$out_dir"
+vllm serve "$model" --served-model-name {SERVED_NAME} --port 8000 --dtype auto --moe-backend triton \\
+    --enable-prefix-caching --max-model-len 8192 --gpu-memory-utilization 0.9 $extra_flags > /tmp/vllm.log 2>&1 &
+server=$!
+ready=0
+for _ in $(seq 240); do
+    sleep 10
+    kill -0 $server 2>/dev/null || break
+    if python3 -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/v1/models', timeout=5)" 2>/dev/null
+    then ready=1; break; fi
+done
+if [ $ready = 0 ]; then tail -c 6000 /tmp/vllm.log; exit 1; fi
+cd /opt/brief_eval && python3 -c '
+import json, subprocess, sys
+shared = ["--model", sys.argv[1], "--backend", "served_raw", "--served-model", "{SERVED_NAME}", "--out", sys.argv[3]]
+codes = [subprocess.call(["python3", "brief/regress.py", *shared, *argv]) for argv in json.loads(sys.argv[2])]
+sys.exit(max(codes))' "$model" "$runs" "$out_dir"
 status=$?
 kill $server
 sync /mnt/halo
@@ -97,7 +132,16 @@ common = {"image": image, "gpu": GPU, "volumes": {"/mnt/halo": volume}, "secrets
 
 def _run(cmd: list[str], cwd: str = "/workspace") -> dict:
     """Run one command in ``cwd``, stream its output to the Modal log, and keep the tail."""
-    for sub in ("hf", "hf/datasets", "tmp", "checkpoints", "data", "brief_eval"):
+    for sub in (
+        "hf",
+        "hf/datasets",
+        "tmp",
+        "checkpoints",
+        "data",
+        "brief_eval",
+        "brief_eval_gemma",
+        "brief_regress_gemma",
+    ):
         (Path("/mnt/halo") / sub).mkdir(parents=True, exist_ok=True)
     print("$", " ".join(cmd), flush=True)
     proc = subprocess.Popen(cmd, cwd=cwd, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -108,16 +152,56 @@ def _run(cmd: list[str], cwd: str = "/workspace") -> dict:
     return {"cmd": cmd, "returncode": proc.wait(), "tail": "".join(lines[-80:])}
 
 
+def volume_text(path: str) -> str:
+    """Read a text file from the Modal volume from the launching host."""
+    return b"".join(volume.read_file(path.removeprefix("/mnt/halo/"))).decode()
+
+
 @app.function(timeout=90 * 60, **common)
 def run_eval(argv: list[str]) -> dict:
-    result = _run(["python", "brief/run_eval.py", *argv, "--out", "/mnt/halo/brief_eval"])
+    result = _run(["python", "brief/run_eval.py", *argv, "--out", EVAL_OUT])
     volume.commit()
     return result
 
 
 @app.function(timeout=90 * 60, **common)
 def run_regress(argv: list[str]) -> dict:
-    result = _run(["python", "brief/regress.py", *argv, "--out", "/mnt/halo/brief_regress"])
+    result = _run(["python", "brief/regress.py", *argv, "--out", "/mnt/halo/brief_regress_gemma"])
+    volume.commit()
+    return result
+
+
+@app.function(timeout=4 * 60 * 60, **common)
+def fit_committed(method: str, config: str, name: str, extra_args: list[str] | None = None) -> list[dict]:
+    """Run ``halo launch <method> <config>`` on one GPU, writing checkpoints to /mnt/halo/checkpoints/<name>."""
+    os.environ["HF_DATASETS_CACHE"] = f"/tmp/hf_datasets_{name}"
+    out_dir = f"/mnt/halo/checkpoints/{name}"
+    shutil.rmtree(out_dir, ignore_errors=True)
+    steps = [_run(["python", "-m", "pytest", "brief/tests", "-q", "-c", "/dev/null", "--rootdir", "/workspace"])]
+    if steps[-1]["returncode"] == 0:
+        steps.append(
+            _run(
+                [
+                    "halo",
+                    "launch",
+                    method,
+                    config,
+                    "-n",
+                    "1",
+                    f"--output_dir={out_dir}",
+                    "--report_to=none",
+                    *(extra_args or []),
+                ]
+            )
+        )
+    volume.commit()
+    return steps
+
+
+@app.function(image=image, volumes={"/mnt/halo": volume}, cpu=4, memory=32768, timeout=30 * 60)
+def run_cpu_cmd(cmd: list[str]) -> dict:
+    """Run a CPU-only command inside the Halo image with the Modal volume mounted (data prep, tests, checks)."""
+    result = _run(cmd)
     volume.commit()
     return result
 
@@ -341,28 +425,60 @@ def merge(adapter: str, out: str) -> None:
 @app.local_entrypoint()
 def served(
     model: str = MODEL,
-    set: str = "eval_test",
-    seeds: str = "0",
-    requests_in_flight: int = 64,
+    set: str = "eval_dev",
+    seeds: str = "0,1,2",
+    requests_in_flight: int = 128,
     fresh_seed: int = -1,
     per_cell: int = 0,
     limit: int = 0,
+    thinking: str = "off",
+    system_prompt: str = "",
+    max_new_tokens: int = 0,
+    levels: str = "",
+    families: str = "",
+    adapters: str = "",
+    include_base: bool = False,
+    items_file: str = "",
+    backend: str = "served_raw",
+    out_dir: str = EVAL_OUT,
 ) -> None:
-    """``model``: a Hub ID or a full checkpoint on the volume, such as the output of ``merge``."""
-    argv = ["--set", set, "--seeds", *seeds.split(","), "--thinking", "off", "--batch-size", str(requests_in_flight)]
+    """Evaluate base and/or comma-separated LoRA adapters across comma-separated ``thinking`` modes (``off``, ``on``,
+    or ``off,on``) on a single vLLM server startup."""
+    shared = ["--set", set, "--seeds", *seeds.split(","), "--batch-size", str(requests_in_flight)]
+    if items_file:
+        shared += ["--items-file", items_file]
     if fresh_seed >= 0:
-        argv += ["--fresh-seed", str(fresh_seed)]
+        shared += ["--fresh-seed", str(fresh_seed)]
     if per_cell:
-        argv += ["--per-cell", str(per_cell)]
+        shared += ["--per-cell", str(per_cell)]
     if limit:
-        argv += ["--limit", str(limit)]
+        shared += ["--limit", str(limit)]
+    if max_new_tokens:
+        shared += ["--max-new-tokens", str(max_new_tokens)]
+    if levels:
+        shared += ["--levels", *levels.split(",")]
+    if families:
+        shared += ["--families", *families.split(",")]
+    if system_prompt:
+        shared += ["--system-prompt", system_prompt]
+    base_runs = [[*shared, "--backend", backend, "--thinking", mode] for mode in thinking.split(",")]
+    server_flags = ""
+    runs = list(base_runs) if (include_base or not adapters) else []
+    if adapters:
+        named = {"-".join(Path(path).parts[-2:]): path for path in adapters.split(",")}
+        ranks = max(json.loads(volume_text(f"{path}/adapter_config.json"))["r"] for path in named.values())
+        modules = " ".join(f"{name}={path}" for name, path in named.items())
+        server_flags = f"--enable-lora --max-lora-rank {ranks} --max-loras {len(named)} --lora-modules {modules}"
+        runs += [[*run, "--served-model", name, "--name", name] for name in named for run in base_runs]
     sandbox = modal.Sandbox.create(
         "bash",
         "-c",
         SERVE_SCRIPT,
         "serve",
         model,
-        *argv,
+        json.dumps(runs),
+        server_flags,
+        out_dir,
         app=app,
         image=serve_image,
         gpu=GPU,
@@ -374,6 +490,107 @@ def served(
     sandbox.wait()
     if sandbox.returncode != 0:
         raise SystemExit(sandbox.returncode)
+
+
+@app.local_entrypoint()
+def fit(config: str, name: str, method: str = "sft", extra: str = "") -> None:
+    """Train on a committed config (``method``: ``sft`` or ``grpo/offline``)."""
+    _report(fit_committed.remote(method, config, name, extra.split() if extra else []))
+
+
+@app.local_entrypoint()
+def served_batch(runs_file: str, model: str = MODEL, adapters: str = "", out_dir: str = EVAL_OUT) -> None:
+    """Run a JSON list of ``run_eval.py`` argv lists loaded from ``runs_file`` on one vLLM server startup."""
+    runs_json = Path(runs_file).read_text(encoding="utf-8")
+    server_flags = ""
+    if adapters:
+        named = {"-".join(Path(path).parts[-2:]): path for path in adapters.split(",")}
+        ranks = max(json.loads(volume_text(f"{path}/adapter_config.json"))["r"] for path in named.values())
+        modules = " ".join(f"{name}={path}" for name, path in named.items())
+        server_flags = f"--enable-lora --max-lora-rank {ranks} --max-loras {len(named)} --lora-modules {modules}"
+    sandbox = modal.Sandbox.create(
+        "bash",
+        "-c",
+        SERVE_SCRIPT,
+        "serve",
+        model,
+        runs_json,
+        server_flags,
+        out_dir,
+        app=app,
+        image=serve_image,
+        gpu=GPU,
+        volumes={"/mnt/halo": volume},
+        timeout=120 * 60,
+    )
+    for line in sandbox.stdout:
+        print(line, end="", flush=True)
+    sandbox.wait()
+    if sandbox.returncode != 0:
+        raise SystemExit(sandbox.returncode)
+
+
+@app.local_entrypoint()
+def regress_served(
+    model: str = MODEL,
+    adapters: str = "",
+    include_base: bool = False,
+    public_items: int = 500,
+    public_cache: str = "/mnt/halo/data/regress_public_500.jsonl",
+    kinds: str = "",
+    thinking_on_items: int = 10,
+    requests_in_flight: int = 128,
+    out_dir: str = "/mnt/halo/brief_regress_gemma",
+) -> None:
+    """Run brief/regress.py via vLLM across base and/or comma-separated LoRA adapters."""
+    shared = [
+        "--public-items",
+        str(public_items),
+        "--thinking-on-items",
+        str(thinking_on_items),
+        "--batch-size",
+        str(requests_in_flight),
+    ]
+    if public_cache:
+        shared += ["--public-cache", public_cache]
+    if kinds:
+        shared += ["--kinds", *kinds.split(",")]
+    runs = [shared] if (include_base or not adapters) else []
+    server_flags = ""
+    if adapters:
+        named = {"-".join(Path(path).parts[-2:]): path for path in adapters.split(",")}
+        ranks = max(json.loads(volume_text(f"{path}/adapter_config.json"))["r"] for path in named.values())
+        modules = " ".join(f"{name}={path}" for name, path in named.items())
+        server_flags = f"--enable-lora --max-lora-rank {ranks} --max-loras {len(named)} --lora-modules {modules}"
+        runs += [[*shared, "--served-model", name, "--name", name] for name in named]
+    sandbox = modal.Sandbox.create(
+        "bash",
+        "-c",
+        REGRESS_SERVE_SCRIPT,
+        "regress_serve",
+        model,
+        json.dumps(runs),
+        server_flags,
+        out_dir,
+        app=app,
+        image=serve_image,
+        gpu=GPU,
+        volumes={"/mnt/halo": volume},
+        timeout=90 * 60,
+    )
+    for line in sandbox.stdout:
+        print(line, end="", flush=True)
+    sandbox.wait()
+    if sandbox.returncode != 0:
+        raise SystemExit(sandbox.returncode)
+
+
+@app.local_entrypoint()
+def cpu_cmd(cmd: str) -> None:
+    """Run a CPU-only command on Modal (inside Halo image, volume mounted)."""
+    import shlex  # noqa: PLC0415
+
+    _report([run_cpu_cmd.remote(shlex.split(cmd))])
 
 
 @app.local_entrypoint()

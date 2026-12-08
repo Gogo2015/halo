@@ -1,0 +1,75 @@
+# Stage 2 On-Policy Offline GRPO on Gemma 4 26B-A4B (starting from merged Stage 1 terse96 SFT).
+# 100% on-policy dual-mode rollouts (TRAIN_FAMILIES L1-L8 + GSM8K train, both thinking-off and thinking-on).
+# Accuracy-prioritized reward (0.0 wrong/truncated/mode-leak, 0.65..1.00 correct), z_norm advantages,
+# tight min_log_prob (-0.60) and strong KL anchor (kl_beta=0.10) to prevent negative-gradient collapse.
+# Same LoRA scaling (r=32, alpha=64) as Stage 1 so Stage 1 + Stage 2 compose into one exact r=64 PEFT adapter.
+# Launch: halo launch grpo/offline brief/configs/gemma-v2-grpo-stage2.yaml -n 1 --output_dir=<dir> --report_to=none
+
+# --- Model (merged Stage 1 SFT; also acts as live KL reference via PEFT disable_adapter) ---
+model_name_or_path: /mnt/halo/checkpoints/gemma-v2-stage1-terse96-merged
+moe_balancing: none
+
+# --- Attention ---
+attn_implementation: sdpa
+
+# --- Dataset ---
+dataset:
+- /mnt/halo/data/gemma-v2-r2-onpolicy_grpo.jsonl
+
+# --- LoRA: attention + dense shared MLP (matches Stage 1 targets & alpha/r=2.0 for exact composition) ---
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- mlp.gate_proj
+- mlp.up_proj
+- mlp.down_proj
+
+# --- Offline GRPO (on-policy, accuracy-prioritized, collapse-proof) ---
+advantage_method: z_norm
+best_completion_emphasis: 1.5
+loss_type: grpo
+policy_gradient_formulation: prob_weighted
+kl_beta: 0.10
+initial_min_log_prob: -0.35
+min_log_prob: -0.60
+drop_degenerate_groups: true
+max_prompt_length: 768
+max_completion_length: 1536
+use_chunked_grpo_logprobs: true
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 32
+gradient_checkpointing: true
+num_train_epochs: 1
+learning_rate: 8.0e-06
+max_grad_norm: 0.5
+lr_scheduler_type: cosine
+warmup_steps: 10
+seed: 0
+
+# --- Checkpointing ---
+save_strategy: steps
+save_steps: 50
+save_total_limit: 10
+save_only_model: true
+eval_strategy: "no"
+generate_eval_examples: false
+output_dir: checkpoints/gemma-v2-grpo-stage2
+
+# --- Logging ---
+logging_steps: 5
+report_to: none
+remove_unused_columns: false
+dataloader_num_workers: 2
+
+# --- Tokens & chat template ---
+chat_template: brief/templates/gemma4-dual-mode.jinja
+force_chat_template: true
+pad_token: <pad>
