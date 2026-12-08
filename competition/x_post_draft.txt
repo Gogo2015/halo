@@ -1,0 +1,12 @@
+I post-trained Meta's Muse-Glimmer-30B with Halo VLM LoRA SFT + VLM Offline GRPO to trace engineering diagrams from pixels (flowcharts, weighted DAGs, FSMs, digital logic circuits) — no teacher model, no external APIs.
+
+On 400 held-out diagrams (3 seeds = 1,200 evals, reasoning_effort=low):
+- Overall accuracy: 68.2% -> 90.7% (+22.5 pts)
+- Unseen dark/mono themes & deeper layouts (OOD): 39.3% -> 65.3% (+26.0 pts)
+- Digital logic circuits: 40.3% -> 86.0% (+45.7 pts, 2.1x)
+- Mean tokens per answer: 889 -> 145 (6.1x fewer)
+- Real-world ChartQA test: 83.1% -> 89.4% (+6.3 pts); GSM8K test: 91.7% (recovered +5.8 pts via Stage 2 GRPO over SFT's 85.8%)
+
+Writeup: https://huggingface.co/spaces/Gogo2015/diagtrace-muse-glimmer
+Adapter: https://huggingface.co/Gogo2015/muse-glimmer-30b-diagtrace-lora
+Code: https://github.com/Gogo2015/halo/tree/ft-meta

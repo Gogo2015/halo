@@ -1,0 +1,118 @@
+{
+  "base_wall_s": 606,
+  "winner_wall_s": 152,
+  "base": {
+    "model": "meta-models/Muse-Glimmer-30B",
+    "adapter": null,
+    "set": "eval_fast",
+    "backend": "hf",
+    "reasoning_effort": "low",
+    "greedy": true,
+    "elapsed_s": 545.5,
+    "n_items": 48,
+    "n_seeds": 1,
+    "overall_acc": {
+      "mean": 0.5625,
+      "sd": 0.0
+    },
+    "id_acc": {
+      "mean": 0.6389,
+      "sd": 0.0
+    },
+    "ood_acc": {
+      "mean": 0.3333,
+      "sd": 0.0
+    },
+    "format_rate": {
+      "mean": 0.9167,
+      "sd": 0.0
+    },
+    "avg_completion_tokens": 870.0,
+    "by_family_mean": {
+      "flowchart": 0.3333,
+      "dag_path": 0.75,
+      "fsm": 0.8333,
+      "circuit": 0.3333
+    },
+    "per_seed": [
+      {
+        "n": 48,
+        "overall_acc": 0.5625,
+        "id_acc": 0.6389,
+        "ood_acc": 0.3333,
+        "format_rate": 0.9167,
+        "avg_completion_tokens": 870.0,
+        "by_family": {
+          "flowchart": 0.3333,
+          "dag_path": 0.75,
+          "fsm": 0.8333,
+          "circuit": 0.3333
+        },
+        "by_family_ood": {
+          "flowchart": 0.0,
+          "dag_path": 0.3333,
+          "fsm": 0.6667,
+          "circuit": 0.3333
+        },
+        "seed": 0
+      }
+    ]
+  },
+  "winner": {
+    "model": "meta-models/Muse-Glimmer-30B",
+    "adapter": "Gogo2015/muse-glimmer-30b-diagtrace-lora",
+    "set": "eval_fast",
+    "backend": "hf",
+    "reasoning_effort": "low",
+    "greedy": true,
+    "elapsed_s": 117.2,
+    "n_items": 48,
+    "n_seeds": 1,
+    "overall_acc": {
+      "mean": 0.9375,
+      "sd": 0.0
+    },
+    "id_acc": {
+      "mean": 1.0,
+      "sd": 0.0
+    },
+    "ood_acc": {
+      "mean": 0.75,
+      "sd": 0.0
+    },
+    "format_rate": {
+      "mean": 1.0,
+      "sd": 0.0
+    },
+    "avg_completion_tokens": 144.0,
+    "by_family_mean": {
+      "flowchart": 0.9167,
+      "dag_path": 0.8333,
+      "fsm": 1.0,
+      "circuit": 1.0
+    },
+    "per_seed": [
+      {
+        "n": 48,
+        "overall_acc": 0.9375,
+        "id_acc": 1.0,
+        "ood_acc": 0.75,
+        "format_rate": 1.0,
+        "avg_completion_tokens": 144.0,
+        "by_family": {
+          "flowchart": 0.9167,
+          "dag_path": 0.8333,
+          "fsm": 1.0,
+          "circuit": 1.0
+        },
+        "by_family_ood": {
+          "flowchart": 0.6667,
+          "dag_path": 0.3333,
+          "fsm": 1.0,
+          "circuit": 1.0
+        },
+        "seed": 0
+      }
+    ]
+  }
+}

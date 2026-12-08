@@ -1,0 +1,13 @@
+{
+  "served_model": "soup_grpo66",
+  "reasoning_effort": "low",
+  "gsm8k": {
+    "n": 120,
+    "accuracy": 0.9167
+  },
+  "chartqa": {
+    "n": 160,
+    "accuracy": 0.8938
+  },
+  "elapsed_s": 27.1
+}

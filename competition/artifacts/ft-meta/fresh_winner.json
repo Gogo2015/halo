@@ -1,0 +1,57 @@
+{
+  "model": "meta-models/Muse-Glimmer-30B",
+  "adapter": null,
+  "set": "fresh_999",
+  "backend": "served",
+  "reasoning_effort": "low",
+  "greedy": false,
+  "elapsed_s": 40.6,
+  "n_items": 200,
+  "n_seeds": 1,
+  "overall_acc": {
+    "mean": 0.905,
+    "sd": 0.0
+  },
+  "id_acc": {
+    "mean": 1.0,
+    "sd": 0.0
+  },
+  "ood_acc": {
+    "mean": 0.6042,
+    "sd": 0.0
+  },
+  "format_rate": {
+    "mean": 1.0,
+    "sd": 0.0
+  },
+  "avg_completion_tokens": 145.4,
+  "by_family_mean": {
+    "flowchart": 0.9,
+    "dag_path": 0.88,
+    "fsm": 0.94,
+    "circuit": 0.9
+  },
+  "per_seed": [
+    {
+      "n": 200,
+      "overall_acc": 0.905,
+      "id_acc": 1.0,
+      "ood_acc": 0.6042,
+      "format_rate": 1.0,
+      "avg_completion_tokens": 145.4,
+      "by_family": {
+        "flowchart": 0.9,
+        "dag_path": 0.88,
+        "fsm": 0.94,
+        "circuit": 0.9
+      },
+      "by_family_ood": {
+        "flowchart": 0.5833,
+        "dag_path": 0.5,
+        "fsm": 0.75,
+        "circuit": 0.5833
+      },
+      "seed": 0
+    }
+  ]
+}

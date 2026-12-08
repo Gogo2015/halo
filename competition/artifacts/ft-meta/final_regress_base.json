@@ -1,0 +1,13 @@
+{
+  "served_model": "base",
+  "reasoning_effort": "low",
+  "gsm8k": {
+    "n": 120,
+    "accuracy": 0.95
+  },
+  "chartqa": {
+    "n": 160,
+    "accuracy": 0.8313
+  },
+  "elapsed_s": 64.3
+}

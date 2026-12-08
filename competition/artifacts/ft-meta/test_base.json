@@ -1,0 +1,99 @@
+{
+  "model": "meta-models/Muse-Glimmer-30B",
+  "adapter": null,
+  "set": "eval_test",
+  "backend": "served",
+  "reasoning_effort": "low",
+  "greedy": false,
+  "elapsed_s": 822.6,
+  "n_items": 400,
+  "n_seeds": 3,
+  "overall_acc": {
+    "mean": 0.6817,
+    "sd": 0.0063
+  },
+  "id_acc": {
+    "mean": 0.7778,
+    "sd": 0.0019
+  },
+  "ood_acc": {
+    "mean": 0.3933,
+    "sd": 0.0208
+  },
+  "format_rate": {
+    "mean": 0.9783,
+    "sd": 0.0063
+  },
+  "avg_completion_tokens": 888.6,
+  "by_family_mean": {
+    "flowchart": 0.7,
+    "dag_path": 0.7767,
+    "fsm": 0.8467,
+    "circuit": 0.4033
+  },
+  "per_seed": [
+    {
+      "n": 400,
+      "overall_acc": 0.675,
+      "id_acc": 0.7767,
+      "ood_acc": 0.37,
+      "format_rate": 0.9775,
+      "avg_completion_tokens": 882.7,
+      "by_family": {
+        "flowchart": 0.68,
+        "dag_path": 0.79,
+        "fsm": 0.84,
+        "circuit": 0.39
+      },
+      "by_family_ood": {
+        "flowchart": 0.12,
+        "dag_path": 0.52,
+        "fsm": 0.6,
+        "circuit": 0.24
+      },
+      "seed": 0
+    },
+    {
+      "n": 400,
+      "overall_acc": 0.6825,
+      "id_acc": 0.7767,
+      "ood_acc": 0.4,
+      "format_rate": 0.9725,
+      "avg_completion_tokens": 891.1,
+      "by_family": {
+        "flowchart": 0.71,
+        "dag_path": 0.77,
+        "fsm": 0.83,
+        "circuit": 0.42
+      },
+      "by_family_ood": {
+        "flowchart": 0.12,
+        "dag_path": 0.56,
+        "fsm": 0.56,
+        "circuit": 0.36
+      },
+      "seed": 1
+    },
+    {
+      "n": 400,
+      "overall_acc": 0.6875,
+      "id_acc": 0.78,
+      "ood_acc": 0.41,
+      "format_rate": 0.985,
+      "avg_completion_tokens": 892.0,
+      "by_family": {
+        "flowchart": 0.71,
+        "dag_path": 0.77,
+        "fsm": 0.87,
+        "circuit": 0.4
+      },
+      "by_family_ood": {
+        "flowchart": 0.12,
+        "dag_path": 0.6,
+        "fsm": 0.68,
+        "circuit": 0.24
+      },
+      "seed": 2
+    }
+  ]
+}

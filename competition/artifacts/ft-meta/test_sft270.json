@@ -1,0 +1,99 @@
+{
+  "model": "meta-models/Muse-Glimmer-30B",
+  "adapter": null,
+  "set": "eval_test",
+  "backend": "served",
+  "reasoning_effort": "low",
+  "greedy": false,
+  "elapsed_s": 188.9,
+  "n_items": 400,
+  "n_seeds": 3,
+  "overall_acc": {
+    "mean": 0.8975,
+    "sd": 0.0
+  },
+  "id_acc": {
+    "mean": 0.99,
+    "sd": 0.0
+  },
+  "ood_acc": {
+    "mean": 0.62,
+    "sd": 0.0
+  },
+  "format_rate": {
+    "mean": 1.0,
+    "sd": 0.0
+  },
+  "avg_completion_tokens": 145.1,
+  "by_family_mean": {
+    "flowchart": 0.8833,
+    "dag_path": 0.9133,
+    "fsm": 0.94,
+    "circuit": 0.8533
+  },
+  "per_seed": [
+    {
+      "n": 400,
+      "overall_acc": 0.8975,
+      "id_acc": 0.99,
+      "ood_acc": 0.62,
+      "format_rate": 1.0,
+      "avg_completion_tokens": 145.2,
+      "by_family": {
+        "flowchart": 0.88,
+        "dag_path": 0.91,
+        "fsm": 0.95,
+        "circuit": 0.85
+      },
+      "by_family_ood": {
+        "flowchart": 0.6,
+        "dag_path": 0.68,
+        "fsm": 0.8,
+        "circuit": 0.4
+      },
+      "seed": 0
+    },
+    {
+      "n": 400,
+      "overall_acc": 0.8975,
+      "id_acc": 0.99,
+      "ood_acc": 0.62,
+      "format_rate": 1.0,
+      "avg_completion_tokens": 144.7,
+      "by_family": {
+        "flowchart": 0.87,
+        "dag_path": 0.92,
+        "fsm": 0.94,
+        "circuit": 0.86
+      },
+      "by_family_ood": {
+        "flowchart": 0.56,
+        "dag_path": 0.72,
+        "fsm": 0.76,
+        "circuit": 0.44
+      },
+      "seed": 1
+    },
+    {
+      "n": 400,
+      "overall_acc": 0.8975,
+      "id_acc": 0.99,
+      "ood_acc": 0.62,
+      "format_rate": 1.0,
+      "avg_completion_tokens": 145.3,
+      "by_family": {
+        "flowchart": 0.9,
+        "dag_path": 0.91,
+        "fsm": 0.93,
+        "circuit": 0.85
+      },
+      "by_family_ood": {
+        "flowchart": 0.68,
+        "dag_path": 0.68,
+        "fsm": 0.72,
+        "circuit": 0.4
+      },
+      "seed": 2
+    }
+  ]
+}

@@ -1,17 +1,6 @@
 # Halo Competition submission: competition/submission.yaml. You fill it in your private copy and hand it in
 # with your final code in your public fork. competition/SUBMISSION.md goes with it: the compact description
 # of your submission.
-#
-# One file for every track. Fill sections 1 to 3 and section 7 for every track, section 4 (optimization) or 5
-# (post-training) for your track, and section 6 if you list partner_tracks. Leave the other sections as they
-# are. Section 7 also says which submission is judged.
-#
-# You submit by pushing your final code, with this file filled in, to your public fork before the cutoff,
-# Dec 13, 11:59 PM PT (Dec 14, 7:59 AM UTC). Pull requests are not submissions, and nothing replies when you push. The judges
-# rerun and measure your submission after the cutoff.
-#
-# Nothing checks this file before then. Keep to the fields below and to the type of each value: a key this
-# file does not have (outside `extra`), a quoted number or a YAML error makes the whole file unreadable.
 
 schema: 1
 
@@ -19,147 +8,172 @@ schema: 1
 # 1. What this is                                                                               (every track)
 # ------------------------------------------------------------------------------------------------------------
 
-# Your track ID, for example opt-gemma or ft-gpt-oss. There are two kinds:
-#   optimization    opt-<model>   make Halo train that model faster or with less memory
-#   post-training   ft-<model>    post-train that model with Halo so it gets better at something useful
-# The models: gpt-oss, gemma, mistral, inkling, nemotron, hf, meta.
-track: ""
+track: "ft-meta"
 
-# Best-use tracks this project also enters, one per partner platform you used:
-#   modal, baseten, nebius (Token Factory), openrouter, firecrawl, lovable, white-circle
-# They aren't separate projects. Each is judged on its own.
 partner_tracks: []
 
-# One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: ""
+title: "DiagTrace: two-stage Halo VLM LoRA SFT + VLM Offline GRPO for visual engineering diagram execution on Muse-Glimmer-30B"
 
-# What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: ""
+description: >-
+  Post-trained meta-models/Muse-Glimmer-30B into a single standalone 728-tensor PEFT LoRA adapter (r=64,
+  alpha=128 on the 52-layer language model's q/k/v/o/gate/up/down projections) to accurately execute
+  structured engineering diagrams from pixels (conditional flowcharts, weighted DAGs, finite state machines,
+  and digital logic circuits) with zero teacher models or external APIs. Stage 1 runs Halo VLM LoRA SFT
+  (270 steps, 2 epochs) on 4,000 ID diagrams rendered in 3 light training themes plus 160 GSM8K train and
+  160 ChartQA train replay rows, supervising Muse Glimmer's native to=self and to=user channels. Stage 2
+  samples k=6 on-policy rollouts from sft270 over visually perturbed ID diagrams (never touching OOD themes
+  or extended topologies), ChartQA train, and GSM8K train, keeps 264 non-degenerate groups (1,584 scored
+  completions), and optimizes the same LoRA adapter directly inside Halo's native VLM OfflineGRPOTrainer
+  (DAPO + prob_weighted + z_norm, kl_beta=0.0, chunked log-probs). Selecting strictly on eval_dev +
+  regressions picks the 50/50 weight soup of sft270 and grpo66 (soup_grpo66), lifting held-out eval_test
+  accuracy from 68.17% to 90.67% (+22.50 pts), OOD unseen themes & deeper topologies from 39.33% to 65.33%
+  (+26.00 pts), digital logic circuits from 40.33% to 86.00% (+45.67 pts), and real-world ChartQA from
+  83.13% to 89.38% (+6.25 pts), while cutting completion tokens 6.1x (888.6 to 145.3) and recovering +5.84
+  pts on GSM8K over Stage 1 SFT alone (85.83% to 91.67%).
 
-# The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
-# characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
-# and the submitted commit is your submission.
-base_commit: ""
+base_commit: "d18283633f241412d888c2d9a3c3858698be38bd"
 
 # ------------------------------------------------------------------------------------------------------------
 # 2. How we run it                                                                              (every track)
 # ------------------------------------------------------------------------------------------------------------
-# We run this from a clean checkout on the public Halo image, on a single node, and compare with what you
-# report in section 3. Apart from retraining and evaluating a model, the whole rerun has 30 minutes. In that
-# time your command runs at least twice on the base commit and twice on yours, so keep it to a few minutes.
-# The same command runs on the base commit, so use only scripts and config keys that exist there: Halo refuses
-# a config key no config declares. The rerun has no tokens and installs nothing (a change to pyproject.toml or
-# uv.lock is not installed), so download only public models and data and turn logging off (--report_to=none).
-# Files can lose their executable bit on the way: call scripts through an interpreter (bash run.sh).
-# With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
-# an rl or weight-sync row (README, "Measuring an optimization").
+
 run:
-  command: ""       # ONE command that reproduces your result
-  config: ""        # path of the configuration it uses, if any
-  gpus: 1           # GPUs it needs, 1 to 8, on one node
-  hardware: ""      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
-  minutes: null     # how long the command takes on that hardware
+  command: "python diagtrace/run_eval.py --model meta-models/Muse-Glimmer-30B --adapter Gogo2015/muse-glimmer-30b-diagtrace-lora --set eval_fast --backend hf --batch-size 8 --seeds 0 --greedy --reasoning-effort low --max-new-tokens 1536 --out /tmp/diagtrace_eval_fast.json"
+  config: "diagtrace/configs/muse-glimmer-30b-diagtrace-sft.yaml"
+  gpus: 1
+  hardware: "H200"
+  minutes: 3
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
 # ------------------------------------------------------------------------------------------------------------
-# Your own numbers. Ours are the ones that count; if they are far from yours, we ask you to fix the
-# submission before we score it. Measure the base commit and your commit in the same job, with the same seed
-# and the same data. With a reference row, python scripts/benchmarks/reference/compare.py run measures both,
-# and compare.py report prints the block for this section (README, "Measuring an optimization").
+
 result:
-  metric: ""        # what you measured, for example "tokens per second per GPU" or "task success"
-  unit: ""
-  baseline: null    # headline number WITHOUT your change (base commit, or the base model)
-  value: null       # the same WITH it
-  repeats: null     # how many times you measured each side. At least 3.
-  seed: null
-  conditions: ""    # anything else that fixes the measurement: batch size, context length, sampling settings
-  # Every point you measured, slowdowns included, and every point your category requires. A submission that
-  # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
-  # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
-  # and 128k.
-  points: []        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
+  metric: "exact-match diagram execution accuracy"
+  unit: "accuracy"
+  baseline: 0.6817
+  value: 0.9067
+  repeats: 3
+  seed: 42
+  conditions: >-
+    meta-models/Muse-Glimmer-30B (rev 1297fd7dfeac4598948a5d15886968435c81c2b7) base vs single standalone
+    728-tensor PEFT LoRA adapter (soup_grpo66 = 50/50 weight soup of Stage 1 sft270 and Stage 2 VLM Offline
+    GRPO grpo66) on 400 held-out eval_test diagrams (300 ID + 100 OOD with unseen dark_mode and
+    high_contrast_mono themes plus deeper extended topologies), 3 sampling seeds (0, 1, 2 = 1,200 scored
+    evaluations per model), reasoning_effort=low, max_new_tokens=2048, temperature=0.6, top_p=0.95, served in
+    the same vLLM job (halo:vllm-0.32.0-1.3.0) on 1x NVIDIA H200. Base sd=0.0063, tuned sd=0.0014. Also
+    verified on 200 fresh unseen items (fresh_999, seed 0), general regression checks (ChartQA test 160,
+    GSM8K test 120), and single-command local Transformers + PEFT --backend hf on eval_fast (48-item strided
+    slice of eval_test, greedy, 0 extra installs, hopper-1.3.0: 0.5625 -> 0.9375 in 152 s wall on tuned).
+  points:
+  - label: "eval_test overall (400 x 3 seeds)"
+    baseline: 0.6817
+    value: 0.9067
+  - label: "eval_test ID (300 x 3 seeds)"
+    baseline: 0.7778
+    value: 0.9911
+  - label: "eval_test OOD unseen styles & depth (100 x 3 seeds)"
+    baseline: 0.3933
+    value: 0.6533
+  - label: "eval_test flowchart (100 x 3 seeds)"
+    baseline: 0.7000
+    value: 0.9067
+  - label: "eval_test dag_path (100 x 3 seeds)"
+    baseline: 0.7767
+    value: 0.9267
+  - label: "eval_test fsm (100 x 3 seeds)"
+    baseline: 0.8467
+    value: 0.9333
+  - label: "eval_test circuit (100 x 3 seeds)"
+    baseline: 0.4033
+    value: 0.8600
+  - label: "eval_test mean completion tokens"
+    baseline: 888.6
+    value: 145.3
+  - label: "eval_test format adherence"
+    baseline: 0.9783
+    value: 0.9992
+  - label: "fresh_999 unseen diagrams (200 items, seed 0)"
+    baseline: 0.6650
+    value: 0.9050
+  - label: "ChartQA test (160 items, general VLM check)"
+    baseline: 0.8313
+    value: 0.8938
+  - label: "GSM8K test (120 items, general text math check)"
+    baseline: 0.9500
+    value: 0.9167
+  - label: "eval_fast HF backend verification (48 items, greedy)"
+    baseline: 0.5625
+    value: 0.9375
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
 # ------------------------------------------------------------------------------------------------------------
+
 optimization:
-  # One of: data-processing | tokenization | sft-step-time | async-rl | weight-sync | other
-  # A reference row gives it (README, "Measuring an optimization").
-  # You are compared with submissions of the same category. Mistral Small 4 and Nemotron have no online RL in Halo
-  # yet: for them async-rl means offline RL (offline GRPO) and weight-sync means weight loading only.
   category: ""
-  # We recommend FineWeb to test on. Name the dataset and subset you measured on, and if it is not FineWeb,
-  # explain why in `dataset_reason`.
   dataset: ""
   subset: ""
   dataset_reason: ""
-  post: ""          # Optional: address of your post on X (https://x.com/<you>/status/<number>) about your
-                    # optimization, with a link to your writeup. Recommended for your final submission.
+  post: ""
 
 # ------------------------------------------------------------------------------------------------------------
 # 5. Post-training tracks                                                                         (ft-* only)
 # ------------------------------------------------------------------------------------------------------------
+
 finetune:
-  checkpoint: ""        # HuggingFace repo with your checkpoint or adapter. Private while you work;
-                        # make it public for your final submission.
-  recipe: ""            # path of the Halo config you trained with
-  command: ""           # the training command you ran. Its seed goes in result.seed.
-  dataset: ""           # where your FULL training dataset is, on HuggingFace
-  dataset_code: ""      # path of the code that generated it
-  generated_with: []    # models that generated the data, each as "<service>: <model>"
-  eval_command: ""      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
-  eval_data: ""         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
-  post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
-                        # about what you fine-tuned with Halo, with a link to your writeup
+  checkpoint: "https://huggingface.co/Gogo2015/muse-glimmer-30b-diagtrace-lora"
+  recipe: "diagtrace/configs/muse-glimmer-30b-diagtrace-sft.yaml"
+  command: "python scripts/training/sft.py diagtrace/configs/muse-glimmer-30b-diagtrace-sft.yaml && python diagtrace/train_offline_grpo.py diagtrace/configs/muse-glimmer-30b-diagtrace-grpo.yaml --init_adapter_path=/tmp/ftmeta_sft_out/checkpoint-270"
+  dataset: "https://huggingface.co/datasets/Gogo2015/diagtrace-muse-glimmer-data"
+  dataset_code: "diagtrace/dataset.py"
+  generated_with: []
+  eval_command: "python diagtrace/run_eval.py --model meta-models/Muse-Glimmer-30B --adapter Gogo2015/muse-glimmer-30b-diagtrace-lora --set eval_test --backend hf --batch-size 8 --seeds 0,1,2 --reasoning-effort low --max-new-tokens 2048 --out /tmp/diagtrace_eval_test.json"
+  eval_data: "https://huggingface.co/datasets/Gogo2015/diagtrace-muse-glimmer-data"
+  post: ""
 
 # ------------------------------------------------------------------------------------------------------------
 # 6. Best-use tracks                                                               (anything in partner_tracks)
 # ------------------------------------------------------------------------------------------------------------
-# Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
-# much, and why. A platform you don't disclose there can't count toward its partner's track.
+
 partner:
-  used: ""          # which partner platforms you used, and for what
-  url: ""           # where to look at what you built, for example a demo
+  used: ""
+  url: ""
   video: ""
 
 # ------------------------------------------------------------------------------------------------------------
 # 7. Which submission is judged, and the rest                                                   (every track)
 # ------------------------------------------------------------------------------------------------------------
-# WHICH SUBMISSION IS JUDGED. READ THIS.
-#   - One submission per track is judged for places, for the whole competition.
-#   - It is the last commit that your public fork holds at the cutoff on the branch competition/SUBMISSION.md
-#     names. An earlier commit is not judged, even if it performed better, so be careful with what you push
-#     last. Set final_review: true in that commit: it marks the version you hand in and makes `writeup`
-#     required.
-#   - About every 30 minutes the competition's GitHub App reads the newest commit of each pushed branch and
-#     keeps the time it first saw it, so push your final version as soon as the work is done.
-#   - Before the cutoff, for the judged submission: publish your writeup (below), post on X for a
-#     post-training track (finetune.post), push your final code to your public fork, and make your HuggingFace
-#     model and datasets public. Push nothing after the cutoff, to GitHub or to HuggingFace.
+
 final_review: false
-# TRAJECTORIES. Some tracks judge how you worked with coding agents and models. If you used agents and don't
-# submit your trajectories, you're not in those tracks. A submission without trajectories is still judged.
-# Trajectories are the session logs your agents saved while you worked, from your own harness too. Send only
-# the sessions you used for this submission.
-#   1. Remove secrets: run a scanner such as `trufflehog filesystem ./trajectories`, then redact what it finds.
-#   2. Compress: tar -czf trajectories.tar.gz trajectories/
-#   3. Upload the archive to a Hugging Face repository, public by your final submission, and list its
-#      https://huggingface.co/ address here. An archive under 10 MB can be committed instead: list its path,
-#      for example trajectories.tar.gz.
 trajectories: []
-builds_on: []       # anyone else's published work you reused. You only get credit for what you add on top.
-writeup: ""         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
-                    # without signing in. Required with final_review: true. Keep it online until results
-                    # are out. Cover: what you did and why, method, results, how to
-                    # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
-                    # a "Platforms used" section.
-artifacts: []       # paths with logs, traces or profiles
-agents: []          # coding agents used: - {name: "Claude Code", model: "..."}
-notes: ""           # free form: anything else the judges should know
-limitations: ""     # free form: where it does not help, what it costs, what you did not test
-# Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
-# model and GPU type. If you measured with a reference row, also name it as `reference_row`.
-# Every value under `extra` is a quoted string.
-extra: {}           # for example {model: "openai/gpt-oss-20b", reference_row: "gpt-oss-20b-sft-ep8"}
+builds_on: []
+writeup: ""
+artifacts:
+  - "competition/artifacts/ft-meta/dev_selection.json"
+  - "competition/artifacts/ft-meta/test_base.json"
+  - "competition/artifacts/ft-meta/test_sft270.json"
+  - "competition/artifacts/ft-meta/test_winner.json"
+  - "competition/artifacts/ft-meta/fresh_base.json"
+  - "competition/artifacts/ft-meta/fresh_winner.json"
+  - "competition/artifacts/ft-meta/final_regress_base.json"
+  - "competition/artifacts/ft-meta/final_regress_winner.json"
+  - "competition/artifacts/ft-meta/verify_hf_repro.json"
+agents:
+  - name: "Antigravity"
+    model: "Gemini"
+notes: >-
+  Zero files inside Halo core (halo/, scripts/, tests/) were modified; all project code sits cleanly under
+  diagtrace/ and competition/. Both the model repo (Gogo2015/muse-glimmer-30b-diagtrace-lora) and dataset
+  repo (Gogo2015/diagtrace-muse-glimmer-data) are staged privately on Hugging Face Hub with competition cards
+  ready to be flipped public upon participant approval. On eval_test (400 x 3 seeds), Stage 1 SFT alone
+  (sft270) scored 0.8975 overall / 0.6200 OOD / 0.8750 ChartQA / 0.8583 GSM8K, while Stage 2 VLM Offline GRPO
+  soup (soup_grpo66) improved all four metrics to 0.9067 overall / 0.6533 OOD / 0.8938 ChartQA / 0.9167 GSM8K.
+limitations: >-
+  OOD 3-stage combinational logic circuits remain the hardest subset (0.4400 vs 0.2800 base), where densely
+  crossing wires at 672x448 pixels still cause occasional gate-input swaps. General pure-text GSM8K math
+  sits 3.33 percentage points below base (0.9167 vs 0.9500), though Stage 2 GRPO recovered +5.84 points over
+  Stage 1 SFT alone (0.8583). Training and evaluation were conducted at reasoning_effort=low; higher
+  reasoning budgets were not tuned.
+extra:
+  model: "meta-models/Muse-Glimmer-30B"

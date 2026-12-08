@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>diagtrace: teaching Muse-Glimmer-30B to trace engineering diagrams in 6x fewer tokens</title>
+<style>
+  :root { --ink: #191919; --muted: #666666; --rule: #e7e7e7; --accent: #257de0; --wash: #f6f7f9; }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: var(--ink); background: #ffffff; line-height: 1.55;
+         font: 17px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 820px; margin: 0 auto; padding: 48px 20px 80px; }
+  h1 { font-size: 34px; line-height: 1.15; margin: 0 0 12px; letter-spacing: -0.01em; }
+  h2 { font-size: 23px; margin: 44px 0 10px; padding-top: 20px; border-top: 1px solid var(--rule); }
+  h3 { font-size: 18px; margin: 24px 0 6px; }
+  p, ul, ol { margin: 0 0 14px; }
+  li { margin-bottom: 6px; }
+  a { color: var(--accent); }
+  .lead { font-size: 20px; color: #333333; }
+  .meta { color: var(--muted); font-size: 15px; margin-bottom: 28px; }
+  .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 24px 0 8px; }
+  .tile { background: var(--wash); border-radius: 8px; padding: 14px 16px; }
+  .tile b { display: block; font-size: 26px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .tile span { color: var(--muted); font-size: 13.5px; }
+  .wide { overflow-x: auto; margin: 0 0 14px; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 7px 10px 7px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  tr.ours td { font-weight: 600; }
+  code, pre { font: 13.5px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; }
+  code { background: var(--wash); padding: 1px 4px; border-radius: 4px; }
+  pre { background: var(--wash); padding: 14px 16px; border-radius: 8px; overflow-x: auto; margin: 0 0 14px; }
+  pre code { background: none; padding: 0; }
+  figure { margin: 20px 0; }
+  figure img { width: 100%; height: auto; display: block; border-radius: 8px; border: 1px solid var(--rule); }
+  figcaption, .note { color: var(--muted); font-size: 14px; margin-top: 6px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 16px 0; }
+  .grid2 img { width: 100%; border-radius: 8px; border: 1px solid var(--rule); }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0; }
+  .pair h3 { margin-top: 0; font-size: 15px; }
+  .pair pre { font-size: 12.5px; white-space: pre-wrap; max-height: 360px; overflow-y: auto; }
+  .chan { color: var(--muted); font-weight: 700; }
+  @media (max-width: 680px) { .tiles, .grid2, .pair { grid-template-columns: 1fr; } h1 { font-size: 28px; } }
+</style>
+</head>
+<body>
+<main>
+
+<h1>diagtrace: teaching Muse-Glimmer-30B to trace engineering diagrams</h1>
+<p class="meta">White Circle Halo Competition, track <code>ft-meta</code>. Team lead: @Gogo2015.
+Base model: <code>meta-models/Muse-Glimmer-30B</code> (rev <code>1297fd7dfeac</code>).
+Adapter: <a href="https://huggingface.co/Gogo2015/muse-glimmer-30b-diagtrace-lora">Gogo2015/muse-glimmer-30b-diagtrace-lora</a>.
+Dataset: <a href="https://huggingface.co/Gogo2015/diagtrace-muse-glimmer-data">Gogo2015/diagtrace-muse-glimmer-data</a>.</p>
+
+<p class="lead">Out of the box, Meta's multimodal Muse-Glimmer-30B struggles to execute structured engineering
+diagrams from pixels: it scores 68.2% on held-out diagrams, drops to 39.3% on unseen dark/monochrome styles and
+deeper layouts, and burns 889 tokens per answer second-guessing wire connections. With a two-stage Halo VLM LoRA
+pipeline (SFT followed by on-policy VLM Offline GRPO and a 50/50 weight soup) into a single standalone 728-tensor
+adapter, accuracy rises to 90.7% (+22.5 pts), OOD accuracy rises +26.0 pts, digital logic circuits double
+(40.3% to 86.0%), answers shrink 6.1x (889 to 145 tokens), and real-world ChartQA improves +6.3 pts
+(83.1% to 89.4%).</p>
+
+<div class="tiles">
+  <div class="tile"><b>68.2% → 90.7%</b><span>eval_test accuracy (400 × 3 seeds = 1,200)</span></div>
+  <div class="tile"><b>39.3% → 65.3%</b><span>OOD unseen themes &amp; deeper layouts (+26.0 pts)</span></div>
+  <div class="tile"><b>889 → 145</b><span>mean completion tokens (6.1x fewer)</span></div>
+  <div class="tile"><b>83.1% → 89.4%</b><span>real-world ChartQA test (+6.3 pts)</span></div>
+</div>
+<p class="note">All evaluations run apples-to-apples at <code>reasoning_effort="low"</code>,
+<code>max_new_tokens=2048</code> on 1x NVIDIA H200. Zero teacher models or external APIs were used.</p>
+
+<h2>What I did and why</h2>
+<p>Real engineering workflows rely on reading exact symbolic relationships from pixels: tracing a branch through a
+control-flow chart, finding a critical path in a weighted DAG, stepping a finite state machine along an input
+tape, or evaluating a multi-layer digital logic circuit. Vision-language models frequently misread crossing wires,
+negation bubbles, or arrow labels, then spiral into 1,000-token self-doubt.</p>
+<p>I built <b>diagtrace</b>, a deterministic programmatic diagram generator and exact-match evaluator with four
+families (<code>flowchart</code>, <code>dag_path</code>, <code>fsm</code>, <code>circuit</code>), zero teacher
+models, and a strict out-of-distribution test split: training uses only three light palettes
+(<code>light_slate</code>, <code>blueprint_soft</code>, <code>paper_warm</code>) and shallower topologies, while
+25% of every eval split uses unseen visual themes (<code>dark_mode</code>, <code>high_contrast_mono</code>) AND
+extended topologies (3-stage snake flowcharts, deeper DAGs, longer FSM tapes, 3-stage logic circuits) that never
+appear in training.</p>
+
+<div class="grid2">
+  <figure>
+    <img src="assets/circuit_ood.png" alt="OOD dark-mode 3-stage combinational logic circuit">
+    <figcaption><code>circuit_ood_200375</code> (unseen dark theme + 3-stage depth). Base: <code>010</code> (wrong, 1,292 tokens). Tuned: <code>011</code> (exact, 201 tokens).</figcaption>
+  </figure>
+  <figure>
+    <img src="assets/flowchart_ood.png" alt="OOD dark-mode extended 3-stage pipeline flowchart">
+    <figcaption><code>flowchart_ood_200075</code> (unseen dark theme + 3-stage snake layout). Base: <code>12</code> (wrong, 1,056 tokens). Tuned: <code>4</code> (exact, 140 tokens).</figcaption>
+  </figure>
+</div>
+
+<h3>Real OOD example: <code>circuit_ood_200375</code> (gold: <code>011</code>)</h3>
+<div class="pair">
+  <div>
+    <h3>Base Muse-Glimmer-30B — 1,292 tokens (WRONG: <code>010</code>)</h3>
+<pre><span class="chan">to=self</span>
+We need parse circuit. G1 OR inputs? A=1 green arrow to G1, B=0? There's green dot? Let's trace: A=1 green to G1. B=0 green dot splits to G1? yellow arrow to G1? Actually B=0 has green dot then yellow to G1? Hmm diagram messy.
+
+Maybe simpler: G1 ... [1,200+ more tokens of wire confusion]
+
+<span class="chan">to=user</span>
+Final answer: 010</pre>
+  </div>
+  <div>
+    <h3>Tuned adapter (<code>soup_grpo66</code>) — 201 tokens (EXACT: <code>011</code>)</h3>
+<pre><span class="chan">to=self</span>
+Inputs: A=1, B=0, C=0, D=1.
+G1 = OR(B=0, C=0) = 0
+G2 = NOR(D=1, B=0) = 0
+G3 = AND(B=0, C=0) = 0
+M1 = NOR(G1=0, G3=0) = 1
+M2 = XOR(G2=0, G3=0) = 0
+M3 = OR(G2=0, G1=0) = 0
+Y2 = NOR(M3=0, M1=1) = 0
+Y1 = OR(M1=1, M2=0) = 1
+Y0 = NAND(M2=0, M3=0) = 1
+Output bits Y2Y1Y0 = 011.
+
+<span class="chan">to=user</span>
+Final answer: 011</pre>
+  </div>
+</div>
+<p class="note">Training only ever showed 2-stage circuits on light themes. The adapter generalized zero-shot to
+3-stage circuits (<code>G → M → Y</code>) on an unseen dark theme, cutting reasoning length 6.4x.</p>
+
+<h2>Method (two-stage Halo VLM post-training)</h2>
+<ol>
+  <li><b>Muse Glimmer native channel alignment.</b> Every training row uses Muse Glimmer's fixed-date template
+  (<code>jinja-templates/muse-glimmer/muse-glimmer-reasoning-effort.jinja</code>), supervising both
+  <code>to=self</code> (<code>reasoning_content</code>) and <code>to=user</code> (<code>Final answer: &lt;ans&gt;</code>)
+  via <code>assistant_message_template: "&lt;|start|&gt;assistant"</code>. Embedding the exact default system block
+  (<code>Reasoning strength: low.</code>) keeps prompt tokens byte-identical across SFT, VLM Offline GRPO, vLLM,
+  and HF eval.</li>
+  <li><b>Stage 1 — Halo VLM LoRA SFT (270 steps, 2 epochs, 47.5 min on 1x H200).</b> Rank-64 LoRA (alpha 128) on
+  the 52 language-model layers' 7 linear projections (728 tensors, vLLM <code>--enable-lora</code> compatible),
+  trained on 4,000 ID <code>diagtrace</code> diagrams (1,000 per family, 0% <code>spec_hash</code> overlap with
+  GRPO/dev/test) plus 160 <code>openai/gsm8k</code> train and 160 <code>HuggingFaceM4/ChartQA</code> train replay
+  rows (4,320 rows total).</li>
+  <li><b>Diagnosing Stage 1's tradeoff.</b> Stage 1 (<code>sft270</code>) jumped <code>eval_dev</code> from 65.5%
+  to 93.5% and lifted ChartQA from 81.9% to 87.5%, but dipped pure-text GSM8K from 95.0% to 85.8% (-9.2 pts).
+  Sampling <code>k=6</code> on-policy rollouts from <code>sft270</code> revealed that GSM8K <code>pass@6</code>
+  was still <b>97.8%</b>: the model retained the math capability and needed verifiable RL sharpening rather than
+  more SFT.</li>
+  <li><b>Stage 2 — Halo VLM Offline GRPO + 50/50 LoRA soup (132 steps, 31.5 min on 1x H200).</b> Using
+  <code>diagtrace/collect_rollouts.py</code>, I sampled <code>k=6</code> on-policy completions from
+  <code>sft270</code> across 1,200 visually perturbed ID diagrams (scale/JPEG/grayscale/invert/tint augmentations
+  on ID layouts &amp; <code>TRAIN_THEMES</code> only — zero OOD leakage), 400 <code>ChartQA train</code> prompts,
+  and 400 <code>GSM8K train</code> prompts. Keeping only non-degenerate groups with verifiable reward contrast
+  yielded <b>264 groups (1,584 completions)</b>. <code>diagtrace/train_offline_grpo.py</code> continued
+  <code>sft270</code>'s single LoRA directly inside Halo's native <code>OfflineGRPOTrainer</code>
+  (<code>is_vlm=True</code>, <code>loss_type=dapo</code>, <code>advantage_method=z_norm</code>,
+  <code>policy_gradient_formulation=prob_weighted</code>, <code>kl_beta=0.0</code>,
+  <code>use_chunked_grpo_logprobs=true</code>). Selecting strictly on <code>eval_dev</code> + regressions chose the
+  50/50 LoRA weight soup of <code>sft270</code> and <code>grpo66</code> (<code>soup_grpo66</code>) as the single
+  winning 728-tensor adapter.</li>
+</ol>
+
+<h2>Results</h2>
+<h3>Held-out <code>eval_test</code> (400 items × 3 seeds = 1,200 evaluations) &amp; general checks</h3>
+<div class="wide">
+<table>
+  <thead>
+    <tr>
+      <th>Metric</th>
+      <th>Base</th>
+      <th>Stage 1 SFT (<code>sft270</code>)</th>
+      <th>Stage 2 Soup (<code>soup_grpo66</code>)</th>
+      <th>Delta vs Base</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr class="ours">
+      <td><code>eval_test</code> Overall (400 × 3)</td>
+      <td>68.17% (±0.63%)</td>
+      <td>89.75% (±0.00%)</td>
+      <td><b>90.67%</b> (±0.14%)</td>
+      <td><b>+22.50 pts</b></td>
+    </tr>
+    <tr>
+      <td><code>eval_test</code> ID (300 × 3)</td>
+      <td>77.78%</td>
+      <td>99.00%</td>
+      <td><b>99.11%</b></td>
+      <td>+21.33 pts</td>
+    </tr>
+    <tr class="ours">
+      <td><code>eval_test</code> OOD (100 × 3, unseen styles + deeper layouts)</td>
+      <td>39.33% (±2.08%)</td>
+      <td>62.00%</td>
+      <td><b>65.33%</b> (±0.58%)</td>
+      <td><b>+26.00 pts</b> (+3.33 vs SFT)</td>
+    </tr>
+    <tr>
+      <td>Flowchart (all / OOD)</td>
+      <td>70.00% / 12.00%</td>
+      <td>88.33% / 61.33%</td>
+      <td><b>90.67%</b> / <b>68.00%</b></td>
+      <td>+20.67 / +56.00 pts</td>
+    </tr>
+    <tr>
+      <td>Weighted DAG Path (all / OOD)</td>
+      <td>77.67% / 56.00%</td>
+      <td>91.33% / 69.33%</td>
+      <td><b>92.67%</b> / <b>74.67%</b></td>
+      <td>+15.00 / +18.67 pts</td>
+    </tr>
+    <tr>
+      <td>Finite State Machine (all / OOD)</td>
+      <td>84.67% / 61.33%</td>
+      <td><b>94.00%</b> / 76.00%</td>
+      <td>93.33% / 74.67%</td>
+      <td>+8.66 / +13.34 pts</td>
+    </tr>
+    <tr class="ours">
+      <td>Digital Logic Circuit (all / OOD)</td>
+      <td>40.33% / 28.00%</td>
+      <td>85.33% / 41.33%</td>
+      <td><b>86.00%</b> / <b>44.00%</b></td>
+      <td><b>+45.67 pts</b> (2.13x)</td>
+    </tr>
+    <tr>
+      <td>Mean completion tokens / answer</td>
+      <td>888.6</td>
+      <td>145.1</td>
+      <td><b>145.3</b></td>
+      <td><b>6.1x fewer</b> (-83.6%)</td>
+    </tr>
+    <tr>
+      <td>Format adherence (<code>Final answer:</code>)</td>
+      <td>97.83%</td>
+      <td>100.00%</td>
+      <td><b>99.92%</b></td>
+      <td>+2.09 pts</td>
+    </tr>
+    <tr>
+      <td>Fresh unseen <code>fresh_999</code> (200 items, seed 0)</td>
+      <td>66.50% (73.0% ID / 45.8% OOD)</td>
+      <td>—</td>
+      <td><b>90.50%</b> (100.0% ID / 60.4% OOD)</td>
+      <td><b>+24.00 pts</b></td>
+    </tr>
+    <tr class="ours">
+      <td>Real-world ChartQA test (160 items)</td>
+      <td>83.13%</td>
+      <td>87.50%</td>
+      <td><b>89.38%</b></td>
+      <td><b>+6.25 pts</b> (+1.88 vs SFT)</td>
+    </tr>
+    <tr>
+      <td>General math GSM8K test (120 items)</td>
+      <td>95.00%</td>
+      <td>85.83%</td>
+      <td><b>91.67%</b></td>
+      <td>-3.33 pts (<b>+5.84 vs SFT</b>)</td>
+    </tr>
+  </tbody>
+</table>
+</div>
+
+<h3>Development selection curve (<code>eval_dev</code> + regressions — never touched <code>eval_test</code>)</h3>
+<div class="wide">
+<table>
+  <thead>
+    <tr><th>Candidate</th><th><code>eval_dev</code> Overall</th><th>ID</th><th>OOD</th><th>GSM8K (120)</th><th>ChartQA (160)</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Base</td><td>65.50%</td><td>73.03%</td><td>41.67%</td><td>95.00%</td><td>81.87%</td></tr>
+    <tr><td><code>sft90</code></td><td>89.00%</td><td>97.37%</td><td>62.50%</td><td>80.00%</td><td>85.62%</td></tr>
+    <tr><td><code>sft180</code></td><td>91.00%</td><td>99.34%</td><td>64.58%</td><td>85.00%</td><td>86.88%</td></tr>
+    <tr><td><code>sft270</code></td><td>93.50%</td><td>99.34%</td><td>75.00%</td><td>85.83%</td><td>87.50%</td></tr>
+    <tr><td><code>grpo33</code></td><td>92.00%</td><td>100.00%</td><td>66.67%</td><td>90.83%</td><td>87.50%</td></tr>
+    <tr><td><code>grpo66</code></td><td>94.00%</td><td>100.00%</td><td>75.00%</td><td>85.83%</td><td>86.25%</td></tr>
+    <tr><td><code>grpo99</code></td><td>93.50%</td><td>100.00%</td><td>72.92%</td><td>88.33%</td><td>85.00%</td></tr>
+    <tr><td><code>grpo132</code></td><td>94.00%</td><td>100.00%</td><td>75.00%</td><td>84.17%</td><td>85.62%</td></tr>
+    <tr><td><code>soup_grpo132</code> (50/50)</td><td>93.50%</td><td>100.00%</td><td>72.92%</td><td>90.83%</td><td>88.12%</td></tr>
+    <tr class="ours"><td><code>soup_grpo66</code> (50/50, selected)</td><td>93.50%</td><td>100.00%</td><td>72.92%</td><td><b>92.50%</b></td><td><b>89.38%</b></td></tr>
+  </tbody>
+</table>
+</div>
+<p class="note">Stage 2 VLM Offline GRPO lifted dev ID to 100.0% and recovered GSM8K (+6.7 pts on dev soup, +5.8 pts on final test) while lifting real-world ChartQA to 89.4%.</p>
+
+<h2>How to reproduce</h2>
+<p>Inside Halo's standard training image (<code>public.ecr.aws/whitecircle/halo:hopper-1.3.0</code>, zero extra
+installs) on 1x H200 from branch <code>ft-meta</code> (verified end-to-end on <code>eval_fast</code>:
+<code>56.25% → 93.75%</code>, <code>870 → 144</code> tokens, <code>152 s</code> wall on the Hub adapter):</p>
+<pre><code># Fast 48-item strided eval_test reproduction via local Transformers + PEFT (writes outside repo):
+python diagtrace/run_eval.py --model meta-models/Muse-Glimmer-30B \
+  --set eval_fast --backend hf --batch-size 8 --seeds 0 --greedy --reasoning-effort low \
+  --max-new-tokens 1536 --out /tmp/diagtrace_base_fast.json
+
+python diagtrace/run_eval.py --model meta-models/Muse-Glimmer-30B \
+  --adapter Gogo2015/muse-glimmer-30b-diagtrace-lora \
+  --set eval_fast --backend hf --batch-size 8 --seeds 0 --greedy --reasoning-effort low \
+  --max-new-tokens 1536 --out /tmp/diagtrace_tuned_fast.json
+
+# Full 400 x 3 = 1,200 eval_test (use --backend hf, or --backend served with Halo's vLLM image):
+python diagtrace/run_eval.py --model meta-models/Muse-Glimmer-30B \
+  --adapter Gogo2015/muse-glimmer-30b-diagtrace-lora \
+  --set eval_test --backend hf --batch-size 8 --seeds 0,1,2 --reasoning-effort low \
+  --max-new-tokens 2048 --out /tmp/diagtrace_eval_test.json</code></pre>
+
+<h2>Third-party materials &amp; limits</h2>
+<ul>
+  <li><b>Builds on:</b> Halo 1.3.0 (<code>d18283633f24</code>), <code>meta-models/Muse-Glimmer-30B</code>
+  (Apache-2.0), and public train/test splits of <code>openai/gsm8k</code> and <code>HuggingFaceM4/ChartQA</code>
+  for general replay and regression evaluation. No teacher LLM or synthetic API data was used.</li>
+  <li><b>Limits:</b> OOD 3-stage combinational circuits remain the hardest category (44.0% vs 28.0% base), where
+  densely crossing wires at 672×448 pixels still cause occasional gate-input swaps. General GSM8K text math sits
+  3.33 points below base (91.67% vs 95.00%), though Stage 2 GRPO recovered +5.84 points over Stage 1 SFT alone.
+  Training and evaluation ran at <code>reasoning_effort="low"</code>; higher reasoning budgets were not tuned.</li>
+</ul>
+
+<h2>Platforms used</h2>
+<p>All dataset generation, Stage 1 VLM LoRA SFT, Stage 2 on-policy rollout sampling, Stage 2 VLM Offline GRPO,
+and evaluations ran on <b>Hugging Face Jobs</b> (1x NVIDIA H200, images
+<code>public.ecr.aws/whitecircle/halo:hopper-1.3.0</code> and
+<code>public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0</code>), with model, dataset, and writeup hosted on
+Hugging Face Hub and Spaces. No external partner platform was used (<code>partner_tracks: []</code>).</p>
+
+</main>
+</body>
+</html>

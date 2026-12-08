@@ -1,0 +1,110 @@
+{
+  "winner": "soup_grpo66",
+  "candidates": {
+    "grpo132": {
+      "overall_dev": 0.94,
+      "id_dev": 1.0,
+      "ood_dev": 0.75,
+      "toks_dev": 144.6,
+      "by_family_dev": {
+        "flowchart": 0.92,
+        "dag_path": 0.96,
+        "fsm": 0.96,
+        "circuit": 0.92
+      },
+      "gsm8k": 0.8417,
+      "chartqa": 0.8562,
+      "selection_score": 1.6736
+    },
+    "grpo33": {
+      "overall_dev": 0.92,
+      "id_dev": 1.0,
+      "ood_dev": 0.6667,
+      "toks_dev": 144.6,
+      "by_family_dev": {
+        "flowchart": 0.9,
+        "dag_path": 0.9,
+        "fsm": 0.96,
+        "circuit": 0.92
+      },
+      "gsm8k": 0.9083,
+      "chartqa": 0.875,
+      "selection_score": 1.6567
+    },
+    "grpo66": {
+      "overall_dev": 0.94,
+      "id_dev": 1.0,
+      "ood_dev": 0.75,
+      "toks_dev": 144.6,
+      "by_family_dev": {
+        "flowchart": 0.92,
+        "dag_path": 0.92,
+        "fsm": 0.96,
+        "circuit": 0.96
+      },
+      "gsm8k": 0.8583,
+      "chartqa": 0.8625,
+      "selection_score": 1.681
+    },
+    "grpo99": {
+      "overall_dev": 0.935,
+      "id_dev": 1.0,
+      "ood_dev": 0.7292,
+      "toks_dev": 144.6,
+      "by_family_dev": {
+        "flowchart": 0.9,
+        "dag_path": 0.96,
+        "fsm": 0.96,
+        "circuit": 0.92
+      },
+      "gsm8k": 0.8833,
+      "chartqa": 0.85,
+      "selection_score": 1.6754
+    },
+    "sft270": {
+      "overall_dev": 0.935,
+      "id_dev": 0.9934,
+      "ood_dev": 0.75,
+      "toks_dev": 144.4,
+      "by_family_dev": {
+        "flowchart": 0.86,
+        "dag_path": 0.94,
+        "fsm": 0.98,
+        "circuit": 0.96
+      },
+      "gsm8k": 0.8583,
+      "chartqa": 0.875,
+      "selection_score": 1.6792
+    },
+    "soup_grpo132": {
+      "overall_dev": 0.935,
+      "id_dev": 1.0,
+      "ood_dev": 0.7292,
+      "toks_dev": 144.5,
+      "by_family_dev": {
+        "flowchart": 0.9,
+        "dag_path": 0.92,
+        "fsm": 0.96,
+        "circuit": 0.96
+      },
+      "gsm8k": 0.9083,
+      "chartqa": 0.8812,
+      "selection_score": 1.692
+    },
+    "soup_grpo66": {
+      "overall_dev": 0.935,
+      "id_dev": 1.0,
+      "ood_dev": 0.7292,
+      "toks_dev": 144.5,
+      "by_family_dev": {
+        "flowchart": 0.9,
+        "dag_path": 0.94,
+        "fsm": 0.96,
+        "circuit": 0.94
+      },
+      "gsm8k": 0.925,
+      "chartqa": 0.8938,
+      "selection_score": 1.701
+    }
+  }
+}
