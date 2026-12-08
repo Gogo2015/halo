@@ -34,6 +34,129 @@ logger = logging.getLogger(__name__)
 _PATCHED_ATTR = "_halo_muse_glimmer_kernels"
 _SILU_COMBINE = GluCombine.silu()
 _FUSED_HEAD_DIMS = (64, 128, 256)
+_MIN_SAFETY_GIB = 12 * (1024**3)
+
+
+def _cached_low_precision_weight(module: nn.Linear, dtype: torch.dtype) -> torch.Tensor:
+    """Cache low-precision cast of an FP32 LoRA weight, auto-invalidated on every ``optimizer.step()``."""
+    weight = module.weight
+    key = (weight._version, dtype, weight.data_ptr())
+    cached = getattr(module, "_halo_lp_cache", None)
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    cast = weight.detach().to(dtype)
+    module._halo_lp_cache = (key, cast)
+    return cast
+
+
+def compute_selective_checkpoint_skip(
+    *,
+    num_layers: int,
+    tokens: int,
+    hidden_size: int,
+    intermediate_size: int,
+    num_attention_heads: int,
+    num_key_value_heads: int,
+    head_dim: int,
+    total_memory_bytes: int,
+    allocated_bytes: int,
+    trainable_params: int,
+) -> int:
+    """Number of trailing decoder layers that can safely skip activation recomputation within GPU VRAM.
+
+    Keeping the last ``k`` layers uncheckpointed avoids overlapping their saved activations with backward
+    recomputation of earlier layers: backward frees the trailing layers' activations before any earlier
+    checkpointed layer recomputes.
+    """
+    if num_layers <= 0 or tokens <= 0 or total_memory_bytes <= 0:
+        return 0
+    # Per-layer saved bf16 activation footprint (norms, residuals, QKV/O/LSE, attn gate, MLP gate/up/silu) + 25% slack.
+    per_tok_layer = int(
+        1.25 * (2 * (7 * hidden_size + (2 * num_attention_heads + 2 * num_key_value_heads) * head_dim + 3 * intermediate_size) + 4 * num_attention_heads)
+    )
+    bytes_per_layer = tokens * per_tok_layer
+    if bytes_per_layer <= 0:
+        return 0
+    # Checkpointed inputs stored across all layers + peak backward/head workspace + unallocated AdamW states on step 1.
+    ckpt_inputs_bytes = num_layers * tokens * 2 * hidden_size
+    opt_reserve_bytes = trainable_params * 12
+    workspace_bytes = max(_MIN_SAFETY_GIB, 3 * tokens * (4 * hidden_size + 4 * intermediate_size))
+    usable_ceiling = int(total_memory_bytes * 0.92)
+    avail = usable_ceiling - allocated_bytes - ckpt_inputs_bytes - opt_reserve_bytes - workspace_bytes
+    if avail <= 0:
+        return 0
+    return min(num_layers, int(avail // bytes_per_layer))
+
+
+def _patch_text_model_selective_checkpointing() -> None:
+    cls = getattr(muse_modeling, "MuseGlimmerTextModel", None)
+    if cls is None or getattr(cls.forward, _PATCHED_ATTR, False):
+        return
+    stock = cls.forward
+
+    @functools.wraps(stock)
+    def forward(
+        self,
+        input_ids=None,
+        attention_mask=None,
+        position_ids=None,
+        cache=None,
+        inputs_embeds=None,
+        use_cache=None,
+        **kwargs,
+    ):
+        skipped: list[nn.Module] = []
+        if (
+            self.training
+            and getattr(self, "gradient_checkpointing", False)
+            and not use_cache
+            and env_flag("HALO_MUSE_GLIMMER_SELECTIVE_CKPT", True)
+            and len(self.layers) > 0
+            and getattr(self.layers[0], "gradient_checkpointing", False)
+            and (not torch.distributed.is_initialized() or torch.distributed.get_world_size() == 1)
+        ):
+            ref_tensor = inputs_embeds if inputs_embeds is not None else input_ids
+            if ref_tensor is not None and ref_tensor.is_cuda:
+                tokens = int(ref_tensor.shape[0] * ref_tensor.shape[1]) if ref_tensor.ndim >= 2 else int(ref_tensor.numel())
+                cfg = self.config
+                trainable = getattr(self, "_halo_trainable_params", None)
+                if trainable is None:
+                    trainable = sum(p.numel() for p in self.parameters() if p.requires_grad)
+                    self._halo_trainable_params = trainable
+                dev = ref_tensor.device
+                n_skip = compute_selective_checkpoint_skip(
+                    num_layers=len(self.layers),
+                    tokens=tokens,
+                    hidden_size=cfg.hidden_size,
+                    intermediate_size=cfg.intermediate_size,
+                    num_attention_heads=cfg.num_attention_heads,
+                    num_key_value_heads=cfg.num_key_value_heads,
+                    head_dim=getattr(cfg, "head_dim", cfg.hidden_size // cfg.num_attention_heads),
+                    total_memory_bytes=torch.cuda.get_device_properties(dev).total_memory,
+                    allocated_bytes=torch.cuda.memory_allocated(dev),
+                    trainable_params=trainable,
+                )
+                if n_skip > 0:
+                    skipped = list(self.layers[len(self.layers) - n_skip :])
+                    for layer in skipped:
+                        layer.gradient_checkpointing = False
+        try:
+            return stock(
+                self,
+                input_ids=input_ids,
+                attention_mask=attention_mask,
+                position_ids=position_ids,
+                cache=cache,
+                inputs_embeds=inputs_embeds,
+                use_cache=use_cache,
+                **kwargs,
+            )
+        finally:
+            for layer in skipped:
+                layer.gradient_checkpointing = True
+
+    setattr(forward, _PATCHED_ATTR, True)
+    cls.forward = forward
 
 
 def _patch_centered_rmsnorm() -> None:
@@ -333,6 +456,8 @@ def _patch_peft_bf16_lora_linear() -> None:
                         lora_a.weight,
                         lora_b.weight,
                         float(self.scaling[adapter]),
+                        a_cast=_cached_low_precision_weight(lora_a, x.dtype),
+                        b_cast=_cached_low_precision_weight(lora_b, x.dtype),
                     )
         return stock(self, x, *args, **kwargs)
 
@@ -400,6 +525,7 @@ def apply_muse_glimmer_patches() -> None:
     _patch_decoder_layer()
     _patch_text_attention()
     _patch_text_mlp()
+    _patch_text_model_selective_checkpointing()
     _patch_causal_lm_head()
     _patch_peft_bf16_lora_linear()
     register_kernel_warmup(_warm_muse_glimmer_kernels)

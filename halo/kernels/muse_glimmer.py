@@ -743,38 +743,36 @@ class _FastBF16LoraLinearFn(torch.autograd.Function):
         base_b: torch.Tensor | None,
         lora_a_w: torch.Tensor,
         lora_b_w: torch.Tensor,
+        a_cast: torch.Tensor,
+        b_cast: torch.Tensor,
         scaling: float,
     ) -> torch.Tensor:
         shape = x.shape
         x2d = x.reshape(-1, shape[-1])
-        dtype = x2d.dtype
-        a_cast = lora_a_w.to(dtype)
-        b_cast = lora_b_w.to(dtype)
 
         base_out = F.linear(x2d, base_w, base_b)
         h = F.linear(x2d, a_cast)
         base_out.addmm_(h, b_cast.t(), beta=1.0, alpha=scaling)
 
-        ctx.save_for_backward(x2d, h, base_w, lora_a_w, lora_b_w)
+        ctx.save_for_backward(x2d, h, base_w, a_cast, b_cast)
         ctx.scaling = scaling
         ctx.shape = shape
         ctx.has_bias = base_b is not None
+        ctx.lora_a_dtype = lora_a_w.dtype
+        ctx.lora_b_dtype = lora_b_w.dtype
         return base_out.view(*shape[:-1], base_w.shape[0])
 
     @staticmethod
     @once_differentiable
     def backward(ctx, grad_out: torch.Tensor):
-        x2d, h, base_w, lora_a_w, lora_b_w = ctx.saved_tensors
+        x2d, h, base_w, a_cast, b_cast = ctx.saved_tensors
         dy2d = grad_out.reshape(-1, base_w.shape[0])
-        dtype = dy2d.dtype
         scaling = ctx.scaling
-        a_cast = lora_a_w.to(dtype)
-        b_cast = lora_b_w.to(dtype)
 
-        d_b = (dy2d.t() @ h).to(lora_b_w.dtype) * scaling if ctx.needs_input_grad[4] else None
+        d_b = (dy2d.t() @ h).to(ctx.lora_b_dtype) * scaling if ctx.needs_input_grad[4] else None
         d_h = dy2d @ b_cast
         d_h.mul_(scaling)
-        d_a = (d_h.t() @ x2d).to(lora_a_w.dtype) if ctx.needs_input_grad[3] else None
+        d_a = (d_h.t() @ x2d).to(ctx.lora_a_dtype) if ctx.needs_input_grad[3] else None
 
         dx = None
         if ctx.needs_input_grad[0]:
@@ -784,7 +782,7 @@ class _FastBF16LoraLinearFn(torch.autograd.Function):
 
         d_base_w = (dy2d.t() @ x2d).to(base_w.dtype) if ctx.needs_input_grad[1] else None
         d_base_b = dy2d.sum(dim=0).to(base_w.dtype) if (ctx.has_bias and ctx.needs_input_grad[2]) else None
-        return dx, d_base_w, d_base_b, d_a, d_b, None
+        return dx, d_base_w, d_base_b, d_a, d_b, None, None, None
 
 
 def fast_bf16_lora_linear(
@@ -794,5 +792,12 @@ def fast_bf16_lora_linear(
     lora_a_w: torch.Tensor,
     lora_b_w: torch.Tensor,
     scaling: float,
+    *,
+    a_cast: torch.Tensor | None = None,
+    b_cast: torch.Tensor | None = None,
 ) -> torch.Tensor:
-    return _FastBF16LoraLinearFn.apply(x, base_w, base_b, lora_a_w, lora_b_w, scaling)
+    if a_cast is None:
+        a_cast = lora_a_w.detach().to(x.dtype)
+    if b_cast is None:
+        b_cast = lora_b_w.detach().to(x.dtype)
+    return _FastBF16LoraLinearFn.apply(x, base_w, base_b, lora_a_w, lora_b_w, a_cast, b_cast, scaling)
