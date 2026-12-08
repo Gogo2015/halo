@@ -79,7 +79,7 @@ optimization:
   dataset: "openbmb/UltraFeedback"
   subset: "train"
   dataset_reason: "Reference row qwen3-4b-offline-grpo-1gpu trains offline GRPO on the pinned UltraFeedback rollout set (2,048 prompt groups with 4 scored completions each) derived from its recipe, which FineWeb's raw text cannot replace."
-  post: ""
+  post: "https://x.com/gauravmitra_/status/2130429272275788156"
 
 # ------------------------------------------------------------------------------------------------------------
 # 5. Post-training tracks                                                                         (ft-* only)
@@ -109,7 +109,7 @@ partner:
 # 7. Which submission is judged, and the rest                                                   (every track)
 # ------------------------------------------------------------------------------------------------------------
 
-final_review: false
+final_review: true
 trajectories: []
 builds_on: []
 writeup: "https://huggingface.co/spaces/Gogo2015/halo-opt-hf"
