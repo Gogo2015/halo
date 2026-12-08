@@ -19,8 +19,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from brief import tasks  # noqa: E402
 from brief.build_sets import build  # noqa: E402
 from brief.build_train import (  # noqa: E402
+    analysis_holds_answer,
     completion_files,
     harmony_analysis,
+    has_prompt_leak,
     require_train_only,
     select_reliable,
     select_shortest,
@@ -30,6 +32,13 @@ from brief.build_train import (  # noqa: E402
     with_answer_only,
 )
 from brief.compare import item_scores, load, paired_difference, reply_scores  # noqa: E402
+from brief.hf_jobs import (  # noqa: E402
+    BUILDERS,
+    TRAIN_IMAGE,
+    VLLM_IMAGE,
+    build_hf_job_command,
+    build_parser,
+)
 from brief.regress import (  # noqa: E402
     INSTRUCTIONS,
     TOOLS,
@@ -39,6 +48,7 @@ from brief.regress import (  # noqa: E402
     passes,
     tool_items,
 )
+from brief.regress import run as run_regress_pass  # noqa: E402
 from brief.run_eval import FINAL_HEADER, SAMPLING, RawServedBackend, ServedBackend, load_items  # noqa: E402
 from brief.scoring import (  # noqa: E402
     BUDGETS,
@@ -662,3 +672,286 @@ def test_answer_only_drops_working_the_analysis_already_did():
         ("3*70=210\n\nAnswer: 210", 40, False),
         ("Answer: 210", 40, False),
     ]
+
+
+def test_budget_reward_accuracy_floor_and_discrete():
+    assert budget_reward(False, 30, accuracy_floor=0.55) == 0.0
+    assert budget_reward(True, 64, accuracy_floor=0.55) == pytest.approx(1.0)
+    assert budget_reward(True, 1024, accuracy_floor=0.55) == pytest.approx(0.55 + 0.45 * (2 / 6))
+    assert budget_reward(True, 2048, accuracy_floor=0.55) > 0.60
+    assert budget_reward(True, 130, accuracy_floor=0.55, discrete=True) == pytest.approx(
+        budget_reward(True, 250, accuracy_floor=0.55, discrete=True)
+    )
+    assert budget_reward(True, 128, accuracy_floor=0.55, discrete=True) > budget_reward(
+        True, 130, accuracy_floor=0.55, discrete=True
+    )
+
+
+def test_reliable_selection_checks_failures_past_max_tokens_and_prompt_leaks():
+    records = [
+        # Source "bad" has a short correct reply AND a long failed reply past max_tokens=1024: unreliable!
+        _sample("a", 100, True, source="bad"),
+        _sample("a", 1500, False, source="bad"),
+        # Source "leak" is always correct, but its shortest reply quotes the stripped prompt.
+        {**_sample("a", 120, True, source="leak"), "text": "The system prompt says use as few tokens. Answer: 4"},
+        _sample("a", 260, True, source="leak"),
+        # Source "clean" is always correct and clean.
+        _sample("a", 200, True, source="clean"),
+        _sample("a", 300, True, source="clean"),
+    ]
+    chosen = select_reliable(records, max_tokens=1024, drop_prompt_leaks=True)
+    assert chosen["a"]["source"] == "clean" and chosen["a"]["completion_tokens"] == 200
+    assert has_prompt_leak(records[2]) is True and has_prompt_leak(records[4]) is False
+
+
+def test_analysis_holds_answer_handles_formatting_variants():
+    assert analysis_holds_answer("total is 1234", "1,234", "int") is True
+    assert analysis_holds_answer("so it lands on tuesday", "Tuesday", "str") is True
+    assert analysis_holds_answer("pos=(3,-2)", "(3, -2)", "coord") is True
+    assert analysis_holds_answer("arrives at 7:05", "07:05", "time") is True
+    assert analysis_holds_answer("date is 2027-3-9", "2027-03-09", "date") is True
+    assert analysis_holds_answer("Compute.", "210", "int") is False
+    rec = {
+        **_harmony_sample("a", 50, True, analysis="sum is 1234"),
+        "text": "working\nAnswer: 1,234",
+        "predicted": "1,234",
+        "answer_type": "int",
+        "thinking_tokens": 30,
+    }
+    (trimmed,) = with_answer_only(with_analysis([rec]), lambda t: len(t.split()))
+    assert trimmed["text"] == "Answer: 1,234" and trimmed["final_trimmed"] is True
+
+
+def test_to_row_include_answer_and_grpo_group_controls():
+    rec = {**_harmony_sample("a", 80, True, analysis="2+2=4"), "answer": "4"}
+    row = to_row(with_analysis([rec])[0], include_answer=True)
+    assert row["answer"] == "4"
+    assert row["messages"][1] == {"role": "assistant", "content": "Answer: 4", "thinking": "2+2=4"}
+
+    records = with_analysis(
+        [
+            _harmony_sample("p1", 64, True, analysis="fast"),
+            _harmony_sample("p1", 64, True, analysis="fast"),  # exact duplicate
+            _harmony_sample("p1", 200, True, analysis="mid1"),
+            _harmony_sample("p1", 400, True, analysis="mid2"),
+            _harmony_sample("p1", 900, True, analysis="slow"),
+            _harmony_sample("p1", 70, False, analysis="blunder"),
+            _harmony_sample("p1", 850, False, analysis="long wrong"),
+            _harmony_sample("p1", 80, True, analysis="system prompt says no explanation"),
+            # Near-tie all-positive group dropped by min_reward_spread=0.05
+            _harmony_sample("p2", 120, True, analysis="a"),
+            _harmony_sample("p2", 124, True, analysis="b"),
+        ]
+    )
+    (group,) = to_groups(
+        records,
+        max_tokens=1024,
+        accuracy_floor=0.55,
+        max_group_size=4,
+        drop_prompt_leaks=True,
+        dedupe=True,
+        min_reward_spread=0.05,
+    )
+    assert len(group["completions"]) == 4
+    assert group["rewards"].count(0.0) >= 1
+    assert all(r == 0.0 or r >= 0.55 for r in group["rewards"])
+    assert all("system prompt" not in c[0]["thinking"] for c in group["completions"])
+
+
+def test_gptoss_v4_configs_follow_halo_contracts():
+    yaml = pytest.importorskip("yaml")
+    configs_dir = Path(__file__).resolve().parents[1] / "configs"
+    sdpg = yaml.safe_load((configs_dir / "gptoss-v4-sdpg.yaml").read_text(encoding="utf-8"))
+    sft = yaml.safe_load((configs_dir / "gptoss-v4-sft.yaml").read_text(encoding="utf-8"))
+    grpo = yaml.safe_load((configs_dir / "gptoss-v4-grpo-stage2.yaml").read_text(encoding="utf-8"))
+
+    for cfg in (sdpg, sft, grpo):
+        assert cfg["reset_sinks"] is False
+        assert cfg["attn_implementation"] == "eager"
+        assert cfg["moe_balancing"] == "none"
+        assert cfg["use_peft"] is True
+        assert cfg["lora_target_modules"] == ["q_proj", "k_proj", "v_proj", "o_proj"]
+
+    # SDPG relies on SELF_DISTILL_SPAN_POLICY (bound_by_next_start=False) to span analysis + final cleanly.
+    assert "packing" not in sdpg and "eos_token" not in sdpg
+    assert sdpg["train_on_completions_only"] is True
+    assert sdpg["assistant_message_template"] == "<|start|>assistant"
+    assert sdpg["sdpg_answer_field"] == "answer" and "{answer}" in sdpg["sdpg_hint_template"]
+    assert sdpg["use_chunked_distillation_loss"] is True and sdpg["reference_kl_coef"] == 0.0
+
+    # SFT needs eos_token: "<|end|>" under Halo 1.3.0's PADDED_SPAN_POLICY.
+    assert sft["packing"] is False and sft["eos_token"] == "<|end|>"
+
+    # Stage 2 on-policy GRPO anchors KL to Stage 1 and preserves reward magnitude with z_norm.
+    assert grpo["advantage_method"] == "z_norm"
+    assert grpo["loss_type"] == "grpo"
+    assert grpo["policy_gradient_formulation"] == "reinforce"
+    assert grpo["kl_beta"] > 0.0 and grpo["drop_degenerate_groups"] is True
+    assert grpo["use_chunked_grpo_logprobs"] is True
+
+
+def test_self_distill_span_policy_supervises_both_harmony_channels():
+    pytest.importorskip("torch")
+    from halo.data.completion_spans import (  # noqa: PLC0415
+        SELF_DISTILL_SPAN_POLICY,
+        SpanBounds,
+        resolve_completion_spans,
+    )
+
+    # Synthetic token ids for:
+    # <|start|>user<|message|>q<|end|><|start|>assistant<|channel|>analysis<|message|>a<|end|>
+    # <|start|>assistant<|channel|>final<|message|>f<|return|>
+    START, USER, ASST, MSG, CHAN, ANAL, FINAL, END, RET = 10, 11, 12, 13, 14, 15, 16, 17, 18
+    seq = [START, USER, MSG, 99, END, START, ASST, CHAN, ANAL, MSG, 100, 101, END, START, ASST, CHAN, FINAL, MSG, 102, RET]
+    marker = [START, ASST]
+    starts, ends = resolve_completion_spans(
+        seq, marker, frozenset({RET}), span_bounds=SpanBounds(turn_opener=START), **SELF_DISTILL_SPAN_POLICY
+    )
+    # One unbroken span from <|channel|>analysis... right through <|end|><|start|>assistant<|channel|>final...<|return|>.
+    assert (starts, ends) == ([7], [len(seq) - 1])
+
+
+def test_compose_lora_exact_delta_and_weighted_soup(tmp_path):
+    torch = pytest.importorskip("torch")
+    from safetensors.torch import save_file  # noqa: PLC0415
+
+    from brief.compose_lora import compose_adapters, compose_state_dicts  # noqa: PLC0415
+
+    torch.manual_seed(0)
+    a1, b1 = torch.randn(32, 16), torch.randn(24, 32)
+    a2, b2 = torch.randn(16, 16), torch.randn(24, 16)
+    sd1 = {"base_model.model.layers.0.self_attn.q_proj.lora_A.weight": a1, "base_model.model.layers.0.self_attn.q_proj.lora_B.weight": b1}
+    sd2 = {"base_model.model.layers.0.self_attn.q_proj.lora_A.weight": a2, "base_model.model.layers.0.self_attn.q_proj.lora_B.weight": b2}
+    cfg1 = {"r": 32, "lora_alpha": 64, "base_model_name_or_path": "openai/gpt-oss-20b"}
+    cfg2 = {"r": 16, "lora_alpha": 32, "base_model_name_or_path": "/mnt/halo/checkpoints/stage1-merged"}
+
+    comp_sd, comp_cfg = compose_state_dicts(sd1, sd2, cfg1, cfg2, weight_first=1.0, weight_second=1.0)
+    assert comp_cfg["r"] == 48 and comp_cfg["lora_alpha"] == 96
+    assert comp_cfg["base_model_name_or_path"] == "openai/gpt-oss-20b"
+    expected = (64 / 32) * (b1 @ a1) + (32 / 16) * (b2 @ a2)
+    actual = (comp_cfg["lora_alpha"] / comp_cfg["r"]) * (
+        comp_sd["base_model.model.layers.0.self_attn.q_proj.lora_B.weight"]
+        @ comp_sd["base_model.model.layers.0.self_attn.q_proj.lora_A.weight"]
+    )
+    assert torch.allclose(actual, expected, atol=1e-4)
+
+    # Weighted 50/50 soup + file roundtrip
+    d1, d2, out = tmp_path / "a1", tmp_path / "a2", tmp_path / "soup"
+    d1.mkdir()
+    d2.mkdir()
+    save_file(sd1, str(d1 / "adapter_model.safetensors"))
+    save_file(sd2, str(d2 / "adapter_model.safetensors"))
+    (d1 / "adapter_config.json").write_text(json.dumps(cfg1), encoding="utf-8")
+    (d2 / "adapter_config.json").write_text(json.dumps(cfg2), encoding="utf-8")
+    soup_cfg = compose_adapters(d1, d2, out, weight_first=0.5, weight_second=0.5)
+    assert soup_cfg["r"] == 48 and (out / "adapter_model.safetensors").exists()
+
+
+def test_hf_jobs_builds_clean_commands_for_gptoss_and_gemma():
+    parser = build_parser()
+
+    # 1. served with gpt-oss + LoRA omits --moe-backend triton
+    args = parser.parse_args(
+        [
+            "served",
+            "--model",
+            "openai/gpt-oss-20b",
+            "--adapters",
+            "/mnt/halo/checkpoints/gptoss-v4-sdpg/checkpoint-200",
+            "--settings",
+            "medium,low+sys",
+            "--prompt-preset",
+            "step",
+            "--dry-run",
+        ]
+    )
+    image, cmd, env, target = BUILDERS["served"](args)
+    assert image == VLLM_IMAGE and target == "/opt/brief_eval/brief"
+    assert cmd[6] == "none"  # extra_flags sentinel for gpt-oss LoRA (HF Jobs rejects empty argv strings)
+    assert json.loads(cmd[7]) == {"gptoss-v4-sdpg-checkpoint-200": "/mnt/halo/checkpoints/gptoss-v4-sdpg/checkpoint-200"}
+    assert env["HF_DATASETS_CACHE"] == "/tmp/hf_datasets"
+
+    # 2. served with bare gpt-oss keeps --moe-backend triton
+    args_bare = parser.parse_args(["served", "--model", "openai/gpt-oss-20b", "--settings", "low,medium"])
+    _, cmd_bare, _, _ = BUILDERS["served"](args_bare)
+    assert cmd_bare[6] == "--moe-backend triton"
+
+    # 3. train self-distill mounts ./brief read-only and bucket read-write
+    args_tr = parser.parse_args(
+        [
+            "train",
+            "--name",
+            "gptoss-v4-sdpg",
+            "--method",
+            "self-distill",
+            "--config",
+            "brief/configs/gptoss-v4-sdpg.yaml",
+            "--overwrite",
+            "--override",
+            "max_steps=50",
+        ]
+    )
+    image_tr, cmd_tr, env_tr, target_tr = BUILDERS["train"](args_tr)
+    assert image_tr == TRAIN_IMAGE and target_tr == "/workspace/brief"
+    assert "halo launch self-distill brief/configs/gptoss-v4-sdpg.yaml" in cmd_tr[2]
+    assert "--max_steps=50" in cmd_tr[2]
+    hf_cmd = build_hf_job_command(
+        image=image_tr,
+        command=cmd_tr,
+        name="gptoss-v4-sdpg",
+        flavor="h200",
+        timeout="4h",
+        bucket="Gogo2015/halo-runs",
+        env=env_tr,
+        brief_mount_target=target_tr,
+        brief_local="./brief",
+        namespace="halo-comp-org",
+        dry_run=True,
+        hf_bin="hf",
+    )
+    assert "-v" in hf_cmd and "./brief:/workspace/brief:ro" in hf_cmd
+    assert "hf://buckets/Gogo2015/halo-runs:/mnt/halo" in hf_cmd
+    assert "--namespace" in hf_cmd and "halo-comp-org" in hf_cmd
+    assert "--dry-run" in hf_cmd and "--detach" not in hf_cmd
+
+    # 4. regress served_raw uses vLLM image; merge preserves gpt-oss template by default; compose uses cpu-upgrade
+    args_reg = parser.parse_args(["regress", "--backend", "served_raw", "--public-items", "500"])
+    img_reg, cmd_reg, _, _ = BUILDERS["regress"](args_reg)
+    assert img_reg == VLLM_IMAGE and "brief/regress.py" in cmd_reg[5]
+
+    args_mg = parser.parse_args(["merge", "--adapter", "/mnt/halo/checkpoints/a", "--out", "/mnt/halo/checkpoints/m"])
+    _, cmd_mg, _, _ = BUILDERS["merge"](args_mg)
+    assert "chat_template.jinja" not in cmd_mg[2]
+
+    args_cp = parser.parse_args(["compose", "--first", "a", "--second", "b", "--out", "c", "--weight-first", "0.5"])
+    assert args_cp.flavor == "cpu-upgrade"
+    _, cmd_cp, _, _ = BUILDERS["compose"](args_cp)
+    assert "--weight-first 0.5" in cmd_cp[2]
+
+
+def test_regress_run_forwards_effort_and_tools():
+    seen = []
+
+    class FakeTok:
+        def apply_chat_template(self, messages, **kwargs):
+            seen.append(kwargs)
+            return messages[-1]["content"]
+
+        def decode(self, ids, skip_special_tokens=True):
+            return "42" if ids == [1] else 'to=functions.get_weather<|message|>{"city":"Oslo","unit":"celsius"}'
+
+    class FakeBackend:
+        tok = FakeTok()
+        final_header = [9]
+
+        def generate_prompts(self, prompts, seed, max_new_tokens):
+            return [([], [1], False), ([2], [], False)]
+
+    items = [
+        {"id": "math-0", "kind": "math", "check": "number", "gold": 42.0, "messages": [{"role": "user", "content": "q"}]},
+        tool_items()[0],
+    ]
+    records = run_regress_pass(FakeBackend(), items, True, seed=0, max_new_tokens=128, effort="low")
+    assert [r["passed"] for r in records] == [True, True]
+    assert seen[0]["reasoning_effort"] == "low" and seen[0]["tools"] is None
+    assert seen[1]["reasoning_effort"] == "low" and seen[1]["tools"] is not None

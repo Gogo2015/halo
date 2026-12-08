@@ -1,0 +1,73 @@
+# Stage 2 on-policy offline GRPO for gpt-oss-20b starting from the merged Stage 1 SFT checkpoint (v4).
+# Fixes every failure mode of off-policy base GRPO:
+#   1. Starts from merged Stage 1 on fresh Stage-1 rollouts (both winners and losers are on-policy).
+#   2. Anchors KL to Stage 1 (kl_beta: 0.05, computed in-place via PEFT adapters_off — zero extra VRAM).
+#   3. Uses advantage_method: z_norm with accuracy-floored rewards (--accuracy-floor 0.55) so slow-but-correct
+#      multi-step reasoning (logic_order, schedule) is never punished like wrong replies.
+#   4. Composes back with Stage 1 via brief/compose_lora.py into one exact PEFT adapter on openai/gpt-oss-20b.
+#
+# Launch (inside Halo 1.3.0 image on 1x H200 / H100):
+#   halo launch grpo/offline brief/configs/gptoss-v4-grpo-stage2.yaml -n 1 --output_dir=<dir> --report_to=none
+
+# --- Model: merged Stage 1 BF16 checkpoint (live sinks preserved) ---
+model_name_or_path: /mnt/halo/checkpoints/gptoss-v4-stage1-merged
+moe_balancing: none
+
+# --- Attention: live, frozen sinks ---
+reset_sinks: false
+attn_implementation: eager
+
+# --- Dataset (built from Stage 1 on-policy rollouts with --accuracy-floor 0.55 --dedupe --min-reward-spread 0.05) ---
+dataset:
+- /mnt/halo/data/gptoss-v4-stage2_grpo.jsonl
+
+# --- LoRA: composes with Stage 1 r=32 into one exact r=48 PEFT adapter on openai/gpt-oss-20b ---
+use_peft: true
+lora_r: 16
+lora_alpha: 32
+lora_dropout: 0.05
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+
+# --- Offline GRPO ---
+advantage_method: z_norm
+loss_type: grpo
+policy_gradient_formulation: reinforce
+kl_beta: 0.05
+min_log_prob: -1.5
+initial_min_log_prob: -1.5
+drop_degenerate_groups: true
+max_prompt_length: 1024
+max_completion_length: 1450
+use_chunked_grpo_logprobs: true
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 16
+gradient_checkpointing: true
+num_train_epochs: 1
+max_steps: 450
+learning_rate: 1.5e-05
+weight_decay: 0.01
+lr_scheduler_type: cosine
+warmup_steps: 15
+seed: 0
+
+# --- Checkpointing ---
+save_strategy: steps
+save_steps: 75
+save_total_limit: 8
+save_only_model: true
+eval_strategy: "no"
+generate_eval_examples: false
+output_dir: checkpoints/gptoss-v4-grpo-stage2
+
+# --- Logging ---
+logging_steps: 5
+report_to: none
+remove_unused_columns: false
+dataloader_num_workers: 2

@@ -23,7 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from brief.run_eval import HFBackend  # noqa: E402
+from brief.run_eval import HFBackend, RawServedBackend  # noqa: E402
 
 N_PUBLIC = 100  # items drawn from each public set by default
 KINDS = ("math", "knowledge", "instruct", "tool")
@@ -293,15 +293,17 @@ def summarize(records: list[dict]) -> dict:
 
 
 def run(
-    backend: HFBackend,
+    backend: HFBackend | RawServedBackend,
     items: list[dict],
     thinking: bool,
     seed: int,
     max_new_tokens: int,
     system_prompt: str | None = None,
+    effort: str = "none",
 ) -> list[dict]:
     schemas = tool_schemas()
     system = [{"role": "system", "content": system_prompt}] if system_prompt else []
+    extra = {"reasoning_effort": effort} if effort != "none" else {}
     prompts = [
         backend.tok.apply_chat_template(
             [*system, *item["messages"]],
@@ -309,6 +311,7 @@ def run(
             tokenize=False,
             add_generation_prompt=True,
             enable_thinking=thinking,
+            **extra,
         )
         for item in items
     ]
@@ -348,31 +351,65 @@ def main() -> None:
     ap.add_argument("--public-items", type=int, default=N_PUBLIC, help="items drawn from each of GSM8K and MMLU")
     ap.add_argument("--kinds", nargs="+", choices=KINDS, default=list(KINDS), help="kinds of items to run")
     ap.add_argument("--system-prompt", default=None, help="system turn put before every item")
+    ap.add_argument("--effort", default="none", choices=["none", "low", "medium", "high"])
+    ap.add_argument("--backend", default="hf", choices=["hf", "served_raw"])
+    ap.add_argument("--base-url", default="http://127.0.0.1:8000/v1")
+    ap.add_argument("--served-model", default=None)
+    ap.add_argument("--name", default=None, help="override output folder prefix")
+    ap.add_argument("--public-cache", default=None, help="cached JSONL of public_items() for images without `datasets`")
+    ap.add_argument("--dump-public-cache", default=None, help="write public_items(--public-items) to JSONL and exit")
     ap.add_argument("--out", default="/tmp/brief_regress", help="directory for the replies and the summary")
     args = ap.parse_args()
-
-    items = [
-        i for i in public_items(args.public_items) + instruction_items() + tool_items() if i["kind"] in args.kinds
-    ]
-    subset = [item for kind in KINDS for item in [i for i in items if i["kind"] == kind][: args.thinking_on_items]]
-    backend = HFBackend(
-        argparse.Namespace(
-            model=args.model, adapter=args.adapter, chat_template=None, batch_size=args.batch_size, thinking="on"
+    if args.dump_public_cache:
+        pub = public_items(args.public_items)
+        out_cache = Path(args.dump_public_cache)
+        out_cache.parent.mkdir(parents=True, exist_ok=True)
+        out_cache.write_text(
+            "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in pub), encoding="utf-8", newline="\n"
         )
+        print(f"wrote {len(pub)} public regression items to {out_cache}")
+        return
+    if args.backend == "served_raw" and args.adapter:
+        ap.error("a served backend's server holds the adapter")
+    args.served_model = args.served_model or args.model
+
+    pub = (
+        [json.loads(line) for line in Path(args.public_cache).read_text(encoding="utf-8").splitlines() if line.strip()]
+        if args.public_cache
+        else public_items(args.public_items)
     )
-    name = "-".join(Path(args.adapter).parts[-2:]) if args.adapter else Path(args.model).name
+    items = [i for i in pub + instruction_items() + tool_items() if i["kind"] in args.kinds]
+    subset = [item for kind in KINDS for item in [i for i in items if i["kind"] == kind][: args.thinking_on_items]]
+    backend_args = argparse.Namespace(
+        model=args.model,
+        adapter=args.adapter,
+        chat_template=None,
+        batch_size=args.batch_size,
+        thinking="on",
+        effort=args.effort,
+        base_url=args.base_url,
+        served_model=args.served_model,
+    )
+    backend = RawServedBackend(backend_args) if args.backend == "served_raw" else HFBackend(backend_args)
+    name = args.name or ("-".join(Path(args.adapter).parts[-2:]) if args.adapter else Path(args.model).name)
     tag = f"{name}-regress"  # the default run keeps this name; any other setting is spelled out after it
     if args.public_items != N_PUBLIC:
         tag += f"-n{args.public_items}"
     if args.kinds != list(KINDS):
         tag += "-" + "_".join(args.kinds)
+    if args.effort != "none":
+        tag += f"-effort_{args.effort}"
     if args.system_prompt:
         tag += f"-sys_{hashlib.sha256(args.system_prompt.encode()).hexdigest()[:8]}"
+    if args.backend != "hf":
+        tag += f"-{args.backend}"
     out_dir = Path(args.out) / tag
     out_dir.mkdir(parents=True, exist_ok=True)
     summary = {
         "model": args.model,
         "adapter": args.adapter,
+        "backend": args.backend,
+        "effort": args.effort,
         "seed": args.seed,
         "max_new_tokens": args.max_new_tokens,
         "public_items": args.public_items,
@@ -383,7 +420,7 @@ def main() -> None:
     if backend.final_header:  # gpt-oss: its template has no thinking switch
         passes_over = (("default_effort", items, True),)
     for label, chosen, thinking in passes_over:
-        records = run(backend, chosen, thinking, args.seed, args.max_new_tokens, args.system_prompt)
+        records = run(backend, chosen, thinking, args.seed, args.max_new_tokens, args.system_prompt, args.effort)
         (out_dir / f"replies_{label}.jsonl").write_text(
             "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records), encoding="utf-8", newline="\n"
         )

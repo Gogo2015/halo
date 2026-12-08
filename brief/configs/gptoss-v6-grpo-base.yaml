@@ -1,0 +1,62 @@
+# Direct-from-base 3x offline GRPO for gpt-oss-20b using Halo's conservative prob_weighted formulation,
+# min_log_prob=-1.0, accuracy-floored z_norm advantages (floor=0.45), best_completion_emphasis=1.5, and
+# in-place PEFT KL anchoring (kl_beta=0.015) on the 3x step+terse answer-only pool.
+#
+# Launch (inside Halo 1.3.0 image on 1x H200 / H100):
+#   halo launch grpo/offline brief/configs/gptoss-v6-grpo-base.yaml -n 1 --output_dir=<dir> --report_to=none
+
+model_name_or_path: openai/gpt-oss-20b
+moe_balancing: none
+
+reset_sinks: false
+attn_implementation: eager
+
+dataset:
+- /mnt/halo/data/gptoss-v6-base3x_grpo.jsonl
+
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_dropout: 0.05
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+
+advantage_method: z_norm
+best_completion_emphasis: 1.5
+loss_type: grpo
+policy_gradient_formulation: prob_weighted
+kl_beta: 0.015
+min_log_prob: -1.0
+initial_min_log_prob: -1.0
+drop_degenerate_groups: true
+max_prompt_length: 1024
+max_completion_length: 1100
+use_chunked_grpo_logprobs: true
+
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+gradient_checkpointing: true
+num_train_epochs: 1
+max_steps: 600
+learning_rate: 1.5e-05
+weight_decay: 0.01
+lr_scheduler_type: cosine
+warmup_steps: 15
+seed: 0
+
+save_strategy: steps
+save_steps: 100
+save_total_limit: 8
+save_only_model: true
+eval_strategy: "no"
+generate_eval_examples: false
+output_dir: checkpoints/gptoss-v6-grpo-base
+
+logging_steps: 5
+report_to: none
+remove_unused_columns: false
+dataloader_num_workers: 2

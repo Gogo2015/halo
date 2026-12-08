@@ -1,0 +1,66 @@
+# Direct-from-base 3x sweet-spot offline GRPO for gpt-oss-20b.
+# Fixes every failure mode diagnosed across v3-v6:
+#   - Uses Halo's conservative prob_weighted formulation + min_log_prob=-1.0 (zero negative-token collapse).
+#   - Uses r=16, lr=1.0e-5, best_completion_emphasis=0.0 (zero late-step overshoot).
+#   - Uses accuracy_floor=0.20 + z_norm + kl_beta=0.01 on 3x step+terse answer-only pool:
+#     wrong replies get strongest negative advantage, verbose correct replies get mild length pressure,
+#     and short correct replies get strong positive advantage.
+#
+# Launch (inside Halo 1.3.0 image on 1x H200 / H100):
+#   halo launch grpo/offline brief/configs/gptoss-v7-grpo-sweet.yaml -n 1 --output_dir=<dir> --report_to=none
+
+model_name_or_path: openai/gpt-oss-20b
+moe_balancing: none
+
+reset_sinks: false
+attn_implementation: eager
+
+dataset:
+- /mnt/halo/data/gptoss-v7-sweet_grpo.jsonl
+
+use_peft: true
+lora_r: 16
+lora_alpha: 32
+lora_dropout: 0.05
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+
+advantage_method: z_norm
+best_completion_emphasis: 0.0
+loss_type: grpo
+policy_gradient_formulation: prob_weighted
+kl_beta: 0.01
+min_log_prob: -1.0
+initial_min_log_prob: -1.0
+drop_degenerate_groups: true
+max_prompt_length: 1024
+max_completion_length: 1100
+use_chunked_grpo_logprobs: true
+
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+gradient_checkpointing: true
+num_train_epochs: 1
+max_steps: 500
+learning_rate: 1.0e-05
+weight_decay: 0.01
+lr_scheduler_type: cosine
+warmup_steps: 10
+seed: 0
+
+save_strategy: steps
+save_steps: 100
+save_total_limit: 8
+save_only_model: true
+eval_strategy: "no"
+generate_eval_examples: false
+output_dir: checkpoints/gptoss-v7-grpo-sweet
+
+logging_steps: 5
+report_to: none
+remove_unused_columns: false
+dataloader_num_workers: 2

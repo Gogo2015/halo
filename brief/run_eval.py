@@ -225,10 +225,10 @@ class RawServedBackend(TokenizerBackend):
 
         super().__init__(args, GenerationConfig.from_pretrained(args.model).eos_token_id)
 
-    def ask(self, item, seed, max_new_tokens):
+    def ask_prompt(self, prompt: str, seed: int, max_new_tokens: int):
         body = {
             "model": self.args.served_model,
-            "prompt": self.tok.encode(self.render(item), add_special_tokens=False),
+            "prompt": self.tok.encode(prompt, add_special_tokens=False),
             "max_tokens": max_new_tokens,
             "seed": seed,
             **SERVED_SAMPLING,
@@ -242,8 +242,14 @@ class RawServedBackend(TokenizerBackend):
             ids = [*ids, min(self.eos_ids)]
         return self.split(ids)
 
+    def ask(self, item, seed, max_new_tokens):
+        return self.ask_prompt(self.render(item), seed, max_new_tokens)
+
+    def generate_prompts(self, prompts, seed, max_new_tokens):
+        return ask_each(self.ask_prompt, prompts, seed, max_new_tokens, self.args.batch_size)
+
     def generate(self, items, seed, max_new_tokens):
-        return self.records(ask_each(self.ask, items, seed, max_new_tokens, self.args.batch_size))
+        return self.records(self.generate_prompts([self.render(item) for item in items], seed, max_new_tokens))
 
 
 class ServedBackend:

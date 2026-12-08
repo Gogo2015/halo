@@ -78,14 +78,28 @@ def is_correct(predicted: str | None, gold: str, answer_type: str) -> bool:
     return re.sub(r"[^a-z0-9]", "", pred.lower()) == re.sub(r"[^a-z0-9]", "", gold.lower())
 
 
-def budget_reward(correct: bool, completion_tokens: int) -> float:
-    """What one reply adds to ``budget_avg_acc``, with the steps between budgets smoothed: 1 for a correct reply
-    of at most the smallest budget, then down by one budget's share for each doubling of its length, and 0 for
-    a wrong one. At a budget's own length it equals the share of budgets the reply fits."""
+def budget_reward(
+    correct: bool,
+    completion_tokens: int,
+    *,
+    accuracy_floor: float = 0.0,
+    discrete: bool = False,
+) -> float:
+    """What one reply adds to ``budget_avg_acc``, optionally shifted above ``accuracy_floor`` so wrong replies
+    always sit far below slow-but-correct ones.
+
+    At ``accuracy_floor=0.0, discrete=False`` (default): 1 for a correct reply of at most the smallest budget,
+    down by one budget's share for each doubling of length, and 0 for a wrong one. With ``discrete=True``, uses
+    exact budget steps so same-bucket length jitter produces zero advantage spread.
+    """
     if not correct:
         return 0.0
-    doublings_left = math.log2(2 * BUDGETS[-1]) - math.log2(max(completion_tokens, 1))
-    return min(1.0, max(0.0, doublings_left / len(BUDGETS)))
+    if discrete:
+        base = sum(completion_tokens <= b for b in BUDGETS) / len(BUDGETS)
+    else:
+        doublings_left = math.log2(2 * BUDGETS[-1]) - math.log2(max(completion_tokens, 1))
+        base = min(1.0, max(0.0, doublings_left / len(BUDGETS)))
+    return accuracy_floor + (1.0 - accuracy_floor) * base
 
 
 def summarize(records: list[dict]) -> dict:

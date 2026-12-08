@@ -1,0 +1,80 @@
+{
+ "model": "openai/gpt-oss-20b",
+ "adapter": null,
+ "backend": "served_raw",
+ "effort": "none",
+ "seed": 0,
+ "max_new_tokens": 1024,
+ "public_items": 500,
+ "kinds": [
+  "math",
+  "knowledge",
+  "instruct",
+  "tool"
+ ],
+ "system_prompt": null,
+ "default_effort": {
+  "instruct": {
+   "n": 56,
+   "pass_rate": 0.9375,
+   "truncated": 0.017857142857142856,
+   "mean_completion_tokens": 232.66071428571428,
+   "mean_thinking_tokens": 18.875,
+   "mean_words": 152.0,
+   "by_check": {
+    "min_words": {
+     "pass_rate": 1.0,
+     "mean_words": 302.75
+    },
+    "paragraphs": {
+     "pass_rate": 1.0,
+     "mean_words": 200.125
+    },
+    "numbered": {
+     "pass_rate": 1.0,
+     "mean_words": 63.625
+    },
+    "json": {
+     "pass_rate": 1.0,
+     "mean_words": 51.0
+    },
+    "uppercase": {
+     "pass_rate": 0.625,
+     "mean_words": 59.25
+    },
+    "ending": {
+     "pass_rate": 1.0,
+     "mean_words": 46.0
+    },
+    "open": {
+     "pass_rate": null,
+     "mean_words": 341.25
+    }
+   }
+  },
+  "knowledge": {
+   "n": 500,
+   "pass_rate": 0.73,
+   "truncated": 0.002,
+   "mean_completion_tokens": 96.978,
+   "mean_thinking_tokens": 64.59,
+   "mean_words": 18.454
+  },
+  "math": {
+   "n": 500,
+   "pass_rate": 0.886,
+   "truncated": 0.002,
+   "mean_completion_tokens": 130.124,
+   "mean_thinking_tokens": 58.088,
+   "mean_words": 36.27
+  },
+  "tool": {
+   "n": 20,
+   "pass_rate": 1.0,
+   "truncated": 0.0,
+   "mean_completion_tokens": 40.9,
+   "mean_thinking_tokens": 40.9,
+   "mean_words": 0.0
+  }
+ }
+}

@@ -36,6 +36,19 @@ HERE = Path(__file__).resolve().parent
 HARMONY_REPLY = re.compile(
     r"<\|channel\|>analysis<\|message\|>(.*)<\|end\|><\|start\|>assistant<\|channel\|>final<\|message\|>", re.DOTALL
 )
+PROMPT_LEAK_RE = re.compile(
+    r"system prompt|instruction says|as few tokens|no explanation|calculations you need|"
+    r"essential steps|compact inline|absolute minimum tokens|bare inline math|stop thinking as soon",
+    re.IGNORECASE,
+)
+
+
+def has_prompt_leak(record: dict) -> bool:
+    """Whether a reply quotes or refers to the stripped sampling system prompt."""
+    return bool(
+        PROMPT_LEAK_RE.search(record.get("text", ""))
+        or PROMPT_LEAK_RE.search(record.get("analysis") or record.get("reasoning", ""))
+    )
 
 
 def harmony_analysis(reasoning: str) -> str | None:
@@ -64,6 +77,34 @@ def with_analysis(records: list[dict]) -> list[dict]:
 _ANSWER_LINE = re.compile(r"^.*answer\s*:.*$", re.IGNORECASE | re.MULTILINE)
 
 
+def analysis_holds_answer(analysis: str, predicted: str, answer_type: str | None = None) -> bool:
+    """Whether ``analysis`` already contains ``predicted`` (allowing trivial formatting differences such as commas
+    in integers, case in weekdays/names, whitespace in coordinates, or leading zeros in times/dates)."""
+    if not analysis or not predicted:
+        return False
+    if predicted in analysis or predicted.lower() in analysis.lower():
+        return True
+    if answer_type == "int" or re.fullmatch(r"-?\d[\d,]*(?:\.\d+)?", predicted):
+        bare = predicted.replace(",", "")
+        if bare and bare in analysis.replace(",", ""):
+            return True
+    if answer_type == "coord" or "(" in predicted:
+        compact = re.sub(r"\s+", "", predicted)
+        if compact and compact in re.sub(r"\s+", "", analysis):
+            return True
+    if answer_type == "time" or re.fullmatch(r"\d{2}:\d{2}", predicted):
+        unpadded = predicted.lstrip("0") or "0"
+        if unpadded.startswith(":"):
+            unpadded = "0" + unpadded
+        if unpadded in analysis:
+            return True
+    if answer_type == "date" and re.fullmatch(r"\d{4}-\d{2}-\d{2}", predicted):
+        y, m, d = predicted.split("-")
+        if f"{y}-{int(m)}-{int(d)}" in analysis:
+            return True
+    return False
+
+
 def with_answer_only(records: list[dict], count_tokens) -> list[dict]:
     """gpt-oss records whose final channel keeps only its last answer line. A record changes only where its
     analysis already holds the answer the line gives: there the lines above it repeat working the analysis did.
@@ -72,7 +113,12 @@ def with_answer_only(records: list[dict], count_tokens) -> list[dict]:
     for record in records:
         lines = _ANSWER_LINE.findall(record["text"])
         line = lines[-1].strip() if lines else None
-        repeats = line and record.get("analysis") and record["predicted"] and record["predicted"] in record["analysis"]
+        repeats = bool(
+            line
+            and record.get("analysis")
+            and record.get("predicted")
+            and analysis_holds_answer(record["analysis"], record["predicted"], record.get("answer_type"))
+        )
         if repeats and line != record["text"]:
             tokens = record["thinking_tokens"] + count_tokens(line)
             out.append({**record, "text": line, "completion_tokens": tokens, "final_trimmed": True})
@@ -81,12 +127,18 @@ def with_answer_only(records: list[dict], count_tokens) -> list[dict]:
     return out
 
 
-def select_shortest(records: list[dict]) -> dict[str, dict]:
+def select_shortest(
+    records: list[dict], *, max_tokens: int | None = None, drop_prompt_leaks: bool = False
+) -> dict[str, dict]:
     """The correct record with the fewest completion tokens for each problem id. A problem with no correct
     record is left out. Ties go to the record seen first."""
     best: dict[str, dict] = {}
     for record in records:
         if not record["correct"]:
+            continue
+        if max_tokens is not None and record["completion_tokens"] > max_tokens:
+            continue
+        if drop_prompt_leaks and has_prompt_leak(record):
             continue
         held = best.get(record["id"])
         if held is None or record["completion_tokens"] < held["completion_tokens"]:
@@ -94,12 +146,18 @@ def select_shortest(records: list[dict]) -> dict[str, dict]:
     return best
 
 
-def select_reliable(records: list[dict]) -> dict[str, dict]:
+def select_reliable(
+    records: list[dict], *, max_tokens: int | None = None, drop_prompt_leaks: bool = False
+) -> dict[str, dict]:
     """Like ``select_shortest``, but a source's replies to a problem count only when every one of its samples
-    of that problem is correct. A terse reply that was right by luck is left to a source that shows more
-    working, and a problem no source got right every time is left out."""
+    of that problem (regardless of length) is correct. A terse reply that was right by luck is left to a source
+    that shows more working, and a problem no source got right every time is left out."""
     failed = {(r["id"], r["source"]) for r in records if not r["correct"]}
-    return select_shortest([r for r in records if (r["id"], r["source"]) not in failed])
+    return select_shortest(
+        [r for r in records if (r["id"], r["source"]) not in failed],
+        max_tokens=max_tokens,
+        drop_prompt_leaks=drop_prompt_leaks,
+    )
 
 
 SELECTIONS = {"shortest": select_shortest, "reliable": select_reliable}
@@ -131,22 +189,101 @@ def assistant_message(record: dict) -> dict:
     return {"role": "assistant", "content": record["text"].strip()}
 
 
-def to_row(record: dict) -> dict:
-    return {"messages": [{"role": "user", "content": record["prompt"]}, assistant_message(record)]}
+def to_row(record: dict, *, include_answer: bool = False) -> dict:
+    row: dict = {"messages": [{"role": "user", "content": record["prompt"]}, assistant_message(record)]}
+    if include_answer:
+        row["answer"] = str(record["answer"])
+    return row
 
 
-def to_groups(records: list[dict], max_tokens: int | None) -> list[dict]:
+def _select_group_subset(replies: list[dict], max_group_size: int) -> list[dict]:
+    """Keep a diverse, high-contrast subset of up to ``max_group_size`` replies: wrong failures (shortest blunder
+    and longest error first) plus shortest, longest, and evenly-spaced correct replies."""
+    if len(replies) <= max_group_size:
+        return replies
+    correct = sorted((r for r in replies if r["correct"]), key=lambda r: r["completion_tokens"])
+    wrong = sorted((r for r in replies if not r["correct"]), key=lambda r: r["completion_tokens"])
+    chosen: list[dict] = []
+    seen_ids: set[int] = set()
+
+    def take(item: dict) -> None:
+        if id(item) not in seen_ids and len(chosen) < max_group_size:
+            seen_ids.add(id(item))
+            chosen.append(item)
+
+    wrong_quota = min(len(wrong), max(1, max_group_size // 3)) if wrong else 0
+    if wrong_quota:
+        take(wrong[0])
+        if wrong_quota > 1:
+            take(wrong[-1])
+        for item in wrong[1:-1]:
+            if len(chosen) >= wrong_quota:
+                break
+            take(item)
+
+    if correct:
+        take(correct[0])
+        take(correct[-1])
+        remaining_slots = max_group_size - len(chosen)
+        interior = correct[1:-1]
+        if remaining_slots > 0 and interior:
+            if len(interior) <= remaining_slots:
+                for item in interior:
+                    take(item)
+            else:
+                for k in range(remaining_slots):
+                    idx = round(k * (len(interior) - 1) / max(1, remaining_slots - 1))
+                    take(interior[idx])
+    for item in wrong:
+        take(item)
+    return chosen
+
+
+def to_groups(
+    records: list[dict],
+    max_tokens: int | None,
+    *,
+    accuracy_floor: float = 0.0,
+    discrete_reward: bool = False,
+    max_group_size: int | None = None,
+    drop_prompt_leaks: bool = False,
+    dedupe: bool = False,
+    min_reward_spread: float = 0.0,
+) -> list[dict]:
     """One offline GRPO row per problem: its finished replies of at most ``max_tokens`` tokens, each with its
     reward. A problem whose replies all earn the same reward is left out, as its advantages are all zero."""
     by_problem: dict[str, list[dict]] = {}
     for record in records:
         fits = max_tokens is None or record["completion_tokens"] <= max_tokens
         if fits and not record["truncated"] and not record.get("off_format"):
+            if drop_prompt_leaks and has_prompt_leak(record):
+                continue
             by_problem.setdefault(record["id"], []).append(record)
     groups = []
     for replies in by_problem.values():
-        rewards = [budget_reward(r["correct"], r["completion_tokens"]) for r in replies]
-        if len(set(rewards)) > 1:
+        if dedupe:
+            unique: list[dict] = []
+            seen: set[tuple[str, str, bool]] = set()
+            for r in replies:
+                sig = (r.get("analysis") or "", r["text"].strip(), bool(r["correct"]))
+                if sig not in seen:
+                    seen.add(sig)
+                    unique.append(r)
+            replies = unique
+        if max_group_size is not None:
+            replies = _select_group_subset(replies, max_group_size)
+        rewards = [
+            budget_reward(
+                r["correct"],
+                r["completion_tokens"],
+                accuracy_floor=accuracy_floor,
+                discrete=discrete_reward,
+            )
+            for r in replies
+        ]
+        if len(replies) >= 2 and len(set(rewards)) > 1:
+            if min_reward_spread > 0.0 and min(rewards) > 0.0 and (max(rewards) - min(rewards)) < min_reward_spread:
+                continue
             groups.append(
                 {
                     "prompt": [{"role": "user", "content": replies[0]["prompt"]}],
@@ -221,6 +358,31 @@ def main() -> None:
         action="store_true",
         help="gpt-oss: keep only the answer line of a final channel whose analysis already holds the answer",
     )
+    ap.add_argument(
+        "--include-answer",
+        action="store_true",
+        help="also store the gold `answer` column on SFT rows for Halo privileged-context self-distillation",
+    )
+    ap.add_argument("--drop-prompt-leaks", action="store_true", help="drop replies mentioning the stripped prompt")
+    ap.add_argument(
+        "--accuracy-floor",
+        type=float,
+        default=0.0,
+        help="minimum reward for a correct reply in offline GRPO (0.0 for pure budget_reward, 0.55 to protect accuracy)",
+    )
+    ap.add_argument(
+        "--discrete-reward",
+        action="store_true",
+        help="score correct GRPO replies with exact discrete budget steps",
+    )
+    ap.add_argument("--max-group-size", type=int, default=None, help="cap completions per offline GRPO group")
+    ap.add_argument("--dedupe", action="store_true", help="deduplicate identical replies within each GRPO group")
+    ap.add_argument(
+        "--min-reward-spread",
+        type=float,
+        default=0.0,
+        help="drop all-positive GRPO groups whose reward spread is smaller than this",
+    )
     args = ap.parse_args()
 
     files = completion_files(args.completions, args.seeds)
@@ -242,27 +404,45 @@ def main() -> None:
             "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows), encoding="utf-8", newline="\n"
         )
 
-    short_enough = [r for r in records if args.max_tokens is None or r["completion_tokens"] <= args.max_tokens]
-    chosen = SELECTIONS[args.selection](short_enough)
+    # Check source reliability across ALL samples first, then apply max_tokens/prompt-leak filtering.
+    chosen = SELECTIONS[args.selection](
+        records, max_tokens=args.max_tokens, drop_prompt_leaks=args.drop_prompt_leaks
+    )
     out = Path(args.out)
-    write(args.out, [to_row(r) for r in chosen.values()])
+    write(args.out, [to_row(r, include_answer=args.include_answer) for r in chosen.values()])
     summary = {
         "files": [f.as_posix() for f in files],
         "selection": args.selection,
         "seeds": args.seeds,
         "max_tokens": args.max_tokens,
         "answer_only": args.answer_only,
+        "include_answer": args.include_answer,
+        "drop_prompt_leaks": args.drop_prompt_leaks,
         **stats(records, chosen),
     }
     if args.grpo_out:
-        groups = to_groups(records, args.max_tokens)
+        groups = to_groups(
+            records,
+            args.max_tokens,
+            accuracy_floor=args.accuracy_floor,
+            discrete_reward=args.discrete_reward,
+            max_group_size=args.max_group_size,
+            drop_prompt_leaks=args.drop_prompt_leaks,
+            dedupe=args.dedupe,
+            min_reward_spread=args.min_reward_spread,
+        )
         write(args.grpo_out, groups)
         rewards = [reward for group in groups for reward in group["rewards"]]
+        positive = [r for r in rewards if r > 0]
         summary["grpo"] = {
             "problems": len(groups),
+            "groups_all_positive": sum(all(r > 0 for r in g["rewards"]) for g in groups),
+            "groups_with_zero_reward": sum(any(r == 0 for r in g["rewards"]) for g in groups),
             "replies": len(rewards),
             "replies_with_reward_zero": sum(reward == 0 for reward in rewards),
             "mean_reward": statistics.fmean(rewards) if rewards else None,
+            "min_positive_reward": min(positive) if positive else None,
+            "accuracy_floor": args.accuracy_floor,
         }
     Path(f"{out}.stats.json").write_text(json.dumps(summary, indent=1), encoding="utf-8", newline="\n")
     print(json.dumps({k: v for k, v in summary.items() if k not in ("files", "by_cell")}, indent=1))
