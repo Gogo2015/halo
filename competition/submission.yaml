@@ -114,7 +114,7 @@ finetune:
   generated_with: ["Hugging Face Jobs: openai/gpt-oss-20b", "Modal: openai/gpt-oss-20b"]
   eval_command: "python brief/run_eval.py --model openai/gpt-oss-20b --batch-size 120"
   eval_data: "brief/data/eval_test.jsonl"
-  post: ""
+  post: "https://x.com/gauravmitra_/status/2130187225094562274"
 
 # ------------------------------------------------------------------------------------------------------------
 # 6. Best-use tracks                                                               (anything in partner_tracks)
@@ -127,7 +127,7 @@ partner:
 # ------------------------------------------------------------------------------------------------------------
 # 7. Which submission is judged, and the rest                                                   (every track)
 # ------------------------------------------------------------------------------------------------------------
-final_review: false
+final_review: true
 trajectories: ["https://huggingface.co/datasets/Gogo2015/brief-v2-trajectories"]
 builds_on: []
 writeup: "https://huggingface.co/spaces/Gogo2015/brief-gpt-oss"
