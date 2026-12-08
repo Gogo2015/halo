@@ -7,13 +7,15 @@ import pyarrow as pa
 import pytest
 from datasets import Dataset
 from tokenizers import Tokenizer
-from tokenizers.models import WordLevel
-from tokenizers.pre_tokenizers import Whitespace
+from tokenizers.models import BPE, WordLevel
+from tokenizers.pre_tokenizers import ByteLevel, Whitespace
+from tokenizers.trainers import BpeTrainer
 from transformers import PreTrainedTokenizerFast
 from trl.data_utils import _pack_bfd
 
 from halo.data.pipeline.fast_text_pack import (
     PACK_BATCH_ROWS,
+    _pack_raw_span_batch_with_eos,
     fast_pack_bfd,
     fast_tokenize_and_pack_text_dataset,
     fast_tokenize_text_dataset,
@@ -125,3 +127,70 @@ def test_fast_tokenize_text_dataset_unpacked_and_all_rejected() -> None:
     all_empty = Dataset.from_dict({"text": ["", None, ""]})
     with pytest.raises(ValueError, match="Every example in the 'train' split was dropped"):
         fast_tokenize_text_dataset(all_empty, tok, config, "train", num_proc=2)
+
+
+@pytest.mark.parametrize("overflow", ["truncate", "split"])
+@pytest.mark.parametrize("append_eos", [True, False])
+def test_pack_raw_span_batch_with_eos_exact_boundary_parity(overflow: str, append_eos: bool) -> None:
+    """Fused raw-span EOS packing matches append-then-_pack_bfd on exact seq_length boundaries."""
+    seq_length = 8
+    eos_id = 1
+    raw_docs = [
+        [2, 3, 4],  # raw_len < seq_length - 1
+        [5, 6, 7, 8, 9, 10, 11],  # raw_len == seq_length - 1 (EOS lands on last slot)
+        [12, 13, 14, 15, 16, 17, 18, 19],  # raw_len == seq_length (truncate drops EOS; split puts EOS in chunk 2)
+        [20, 21, 22, 23, 24, 25, 26, 27, 28, 29],  # raw_len > seq_length
+        [],  # empty raw doc (becomes [eos_id] if append_eos else dropped)
+    ]
+    flat = np.asarray([t for d in raw_docs for t in d], dtype=np.int32)
+    lens = np.asarray([len(d) for d in raw_docs], dtype=np.int64)
+    starts = np.zeros(len(raw_docs), dtype=np.int64)
+    if len(lens) > 1:
+        np.cumsum(lens[:-1], out=starts[1:])
+
+    got = _pack_raw_span_batch_with_eos(flat, starts, lens, seq_length, overflow, eos_id, append_eos)
+    ref_docs = [d + [eos_id] for d in raw_docs] if append_eos else [d for d in raw_docs if d]
+    ref = _pack_bfd(pa.table({"input_ids": ref_docs}), seq_length, on_seq_length_overflow=overflow)
+
+    assert got.to_pydict()["input_ids"] == ref.to_pydict()["input_ids"]
+    assert got.to_pydict()["seq_lengths"] == ref.to_pydict()["seq_lengths"]
+
+
+def test_gigatoken_zero_copy_bpe_matches_hf_bit_for_bit(monkeypatch) -> None:
+    """When gigatoken is installed and verified on a ByteLevel BPE tokenizer, outputs match HF fallback bit for bit."""
+    pytest.importorskip("gigatoken")
+    rust_tok = Tokenizer(BPE())
+    rust_tok.pre_tokenizer = ByteLevel(add_prefix_space=False)
+    trainer = BpeTrainer(vocab_size=320, special_tokens=["<unk>", "<eos>"], initial_alphabet=ByteLevel.alphabet())
+    corpus = [
+        "The quick brown fox jumps over the lazy dog 12345.",
+        "def f(x):\n\treturn x * 2  # comment",
+        "Distributed log processing on Hopper and Blackwell GPUs.",
+    ] * 120
+    rust_tok.train_from_iterator(corpus, trainer=trainer)
+    tok = PreTrainedTokenizerFast(tokenizer_object=rust_tok, unk_token="<unk>", eos_token="<eos>")
+    ds = Dataset.from_dict({"text": corpus})
+    cfg = PreprocessingConfig(
+        model_name_or_path="dummy",
+        mode="text",
+        text_field="text",
+        max_length=24,
+        append_eos=True,
+        pack_sequences=True,
+        packing_strategy="bfd",
+        num_proc=2,
+    )
+
+    with monkeypatch.context() as m:
+        m.setenv("HALO_FAST_TEXT_GIGATOKEN", "0")
+        hf_tok = fast_tokenize_text_dataset(ds, tok, cfg, "train", num_proc=2)
+        hf_pack = fast_tokenize_and_pack_text_dataset(ds, tok, cfg, "train", num_proc=2)
+
+    with monkeypatch.context() as m:
+        m.setenv("HALO_FAST_TEXT_GIGATOKEN", "1")
+        gt_tok = fast_tokenize_text_dataset(ds, tok, cfg, "train", num_proc=2)
+        gt_pack = fast_tokenize_and_pack_text_dataset(ds, tok, cfg, "train", num_proc=2)
+
+    assert gt_tok["input_ids"] == hf_tok["input_ids"]
+    assert gt_pack["input_ids"] == hf_pack["input_ids"]
+    assert gt_pack["seq_lengths"] == hf_pack["seq_lengths"]
