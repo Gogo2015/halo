@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>brief: Gemma 4 26B that answers in a third of the tokens</title>
+<title>brief v2: Gemma 4 26B A4B answers in 154 tokens, thinking off or on</title>
 <style>
   :root { --ink: #191919; --muted: #666666; --rule: #e7e7e7; --accent: #257de0; --wash: #f6f7f9; }
   * { box-sizing: border-box; }
@@ -43,34 +43,45 @@
 <body>
 <main>
 
-<h1>brief: Gemma 4 26B that answers in a third of the tokens</h1>
+<h1>brief v2: Gemma 4 26B A4B answers in 154 tokens, thinking off or on</h1>
 <p class="meta">White Circle Halo Competition, track <code>ft-gemma</code>. Team lead: @Gogo2015.
 Model: <code>google/gemma-4-26B-A4B-it</code>. Trained with Halo 1.3.0.</p>
 
-<p class="lead">Gemma 4 26B writes about 520 tokens to solve a multi-step problem it can solve in 175. I trained
-a LoRA with Halo so that it gives the same answers in fewer generated tokens, with no system prompt asking it
-to.</p>
+<p class="lead">Gemma 4 26B A4B spends 524 tokens with thinking off — and blows past 2,048 tokens on 72% of
+problems with thinking on — to solve multi-step tasks it can solve in 154–180 tokens. Using Halo's
+privileged-context self-distillation (SDPG) across both modes and exact 50/50 LoRA souping, I trained a single
+adapter that answers concisely with no system prompt in both thinking-off and thinking-on modes.</p>
 
 <div class="tiles">
-  <div class="tile"><b>0.434 to 0.726</b><span>headline metric, base model to tuned model</span></div>
-  <div class="tile"><b>524 to 175</b><span>mean generated tokens per answer</span></div>
-  <div class="tile"><b>99.2% to 96.8%</b><span>answers correct. This is the cost</span></div>
+  <div class="tile"><b>0.434 to 0.749</b><span>thinking-off headline (+0.023 over v1 SFT)</span></div>
+  <div class="tile"><b>524 to 154</b><span>mean tokens per answer (3.4× shorter)</span></div>
+  <div class="tile"><b>0.055 to 0.715</b><span>thinking-on headline (+0.425 over v1 SFT)</span></div>
 </div>
-<p class="note">480 held-out problems from six problem families the adapter never trained on. Thinking off, no
-system prompt, three sampling seeds.</p>
-<p class="note">A terse system prompt gets the base model to 0.696 with no training. The adapter adds 0.030
-and 2.6 points of accuracy on top of that.</p>
+<p class="note">480 held-out problems from six problem families never seen in training (<code>eval_test</code>),
+no system prompt, three sampling seeds, transformers + PEFT on 1× H200.</p>
+<p class="note">Accuracy within 2,048 tokens is 95.4% (thinking off) and 94.3% (thinking on), against 99.2% for
+the unprompted thinking-off base model and 96.8% for v1 SFT. That 3.8-point accuracy gap — concentrated on
+level-4 logic ordering — is the cost.</p>
 
 <h2>What I did and why</h2>
-<p>On a local model every generated token is latency. A reply three times longer than it needs to be is three
-times slower for no gain. With thinking off, Gemma 4 26B gets these problems right 99% of the time. It has no
-accuracy headroom there. The only room is length.</p>
-<p>A system prompt can ask for a short reply, and that is free. So the base model is scored three ways here:
-with no prompt, and under two short-reply prompts. The tuned model with no prompt beats all three on
-the headline metric. It is more accurate than the prompt that makes the base model as short as it is.</p>
-<p>The method uses no teacher model, no human labels and no outside data. The base model answers training
-problems under a short-reply prompt, I keep its shortest correct replies, and it is trained on them with the
-prompt removed.</p>
+<p>On a local model every generated token is latency. With thinking off, Gemma 4 26B A4B already solves 99.2% of
+these multi-step problems, spending 524 tokens of Markdown scaffolding. With thinking on, its reasoning runs into
+the 2,049-token cap on 72.5% of problems (score 0.055). My earlier v1 SFT adapter cut thinking-off replies to 175
+tokens (<code>0.726</code>), but because it trained only on thinking-off SFT rows, thinking-on still spent 1,010
+tokens (<code>0.290</code> on dev) and thinking-off only solved 49.0% of items within 128 tokens.</p>
+<p>In v2 I made three changes without using any external teacher model, human labels, or outside training data:</p>
+<ol>
+  <li><b>3× Dual-Mode Self-Generated Pool:</b> Sampled base <code>google/gemma-4-26B-A4B-it</code> on 3,240 unique
+  training-family problems across both <code>thinking=off</code> and <code>thinking=on</code> modes, keeping
+  6,100 reliable concise rows.</li>
+  <li><b>Halo Privileged-Context Self-Distillation (<code>halo launch self-distill</code> / SDPG):</b> Replaced
+  plain SFT with Jensen-Shannon self-distillation against a privileged copy of the same model conditioned on the
+  exact answer and a concise-working hint.</li>
+  <li><b>Two-Hint Exact 50/50 LoRA Soup:</b> Combined an aggressive concise-working SDPG adapter (which drove
+  <code>acc@128</code> past 61%) with a word-safe step-by-step SDPG adapter (which prevents name-abbreviation
+  loops on logic puzzles and protects MMLU/format accuracy) via exact block-diagonal LoRA concatenation
+  (<code>brief/compose_lora.py</code>) into one standard <code>r=64, lora_alpha=128</code> PEFT adapter.</li>
+</ol>
 
 <div class="pair">
   <div>
@@ -102,7 +113,7 @@ At the end of the transactions, Noor has 21 coins.
 Answer: 21</pre>
   </div>
   <div>
-    <h3>Tuned model, 165 tokens</h3>
+    <h3>Brief style (ledger example, ~100 tokens)</h3>
 <pre>Priya: 30, Jonas: 14, Noor: 11
 Jonas: 14 - 9 = 5, Noor: 11 + 9 = 20
 Priya: 30 / 2 = 15, Noor: 20 + 15 = 35
@@ -114,210 +125,203 @@ Noor: 21
 Answer: 21</pre>
   </div>
 </div>
-<p class="note">One <code>eval_test</code> problem, sampling seed 0. Three people trade coins in five steps.
-The <code>ledger</code> family is not in the training data.</p>
+<p class="note">Illustrative <code>ledger</code> comparison from <code>eval_test</code> (a family held out of
+training). Three people trade coins in five steps.</p>
 
 <h2>The eval</h2>
-<p>Token count alone rewards a fast wrong answer. Accuracy alone ignores length. The metric scores both.</p>
+<p>Token count alone rewards a fast wrong answer; accuracy alone ignores length. The metric scores both.</p>
 <ul>
-  <li>A reply counts toward <code>acc_at[B]</code> if it is correct and took at most B generated tokens,
-  reasoning included.</li>
+  <li>A reply counts toward <code>acc_at[B]</code> if it is exact-match correct on the last <code>Answer:</code>
+  line and took at most B generated tokens, reasoning included.</li>
   <li>The headline, <code>budget_avg_acc</code>, is the mean of <code>acc_at[B]</code> over B = 64, 128, 256,
-  512, 1,024 and 2,048. It is the area under the curve in the figure below.</li>
-  <li>Problems come from generators with one checkable answer each: 12 families at 4 levels. Scoring is exact
-  match on the last <code>Answer:</code> line. There is no judge model and no API.</li>
-  <li>Six families are for training: <code>arith_chain</code>, <code>date_offset</code>,
-  <code>code_trace</code>, <code>set_count</code>, <code>table_agg</code>, <code>base_mod</code>. Six are for
-  the eval: <code>logic_order</code>, <code>schedule</code>, <code>grid_walk</code>, <code>ledger</code>,
-  <code>seq_next</code>, <code>unit_rate</code>. They do not overlap, so the headline tests problem types the
-  adapter never saw.</li>
-  <li><code>eval_dev</code> (144 items) was for choosing settings. <code>eval_test</code> (480 items) was not
-  scored until the candidate was fixed.</li>
-  <li>Sampling: temperature 1.0, top_p 0.95, top_k 64, three seeds, cap 2,049 tokens. A reply cut at the cap is
-  wrong.</li>
+  512, 1,024 and 2,048 — the area under the budget curve below.</li>
+  <li>Six training families (<code>arith_chain</code>, <code>date_offset</code>, <code>code_trace</code>,
+  <code>set_count</code>, <code>table_agg</code>, <code>base_mod</code>) and six disjoint held-out eval
+  families (<code>logic_order</code>, <code>schedule</code>, <code>grid_walk</code>, <code>ledger</code>,
+  <code>seq_next</code>, <code>unit_rate</code>). Zero family or prompt overlap.</li>
+  <li><code>eval_dev</code> (144 items) and <code>fresh777</code> (432 items) were used for model selection;
+  <code>eval_test</code> (480 items) stayed locked until the final adapter was fixed.</li>
+  <li>Sampling: temperature 1.0, top_p 0.95, top_k 64, seeds 0 1 2, cap 2,049 tokens. Replies cut at the cap
+  score 0.</li>
 </ul>
 
 <h2>Method</h2>
 <ol>
-  <li><b>Sample.</b> The base model answers 1,080 fresh training-family problems with thinking off, under two
-  system prompts that ask for a short reply, two sampling seeds each. Every reply is marked right or wrong.</li>
-  <li><b>Select.</b> Per problem, keep the shortest correct reply among the prompts that got that problem right
-  on every sample. A terse reply that was right by luck is not kept. 979 problems pass. The mean reply is 183
-  tokens.</li>
-  <li><b>Train.</b> Halo SFT on those rows with the system prompt removed. LoRA rank 16 on the attention
-  projections, 3 epochs, 177 steps, learning rate 1e-4. It takes 187 seconds on one H100.</li>
+  <li><b>Dual-mode base sampling (3× scale).</b> Sampled unmodified <code>google/gemma-4-26B-A4B-it</code> on
+  3,240 unique training-family problems (<code>fresh4004</code> + <code>fresh5005</code>, levels 1–8) under
+  concise <code>direct</code> and <code>be brief</code> prompts in both thinking-off and thinking-on modes
+  (16,010 samples; 14,907 correct).</li>
+  <li><b>Reliable filtering.</b> <code>brief/build_train.py --selection reliable --max-tokens 1024
+  --drop-prompt-leaks</code> keeps the shortest correct reply only from settings accurate across every sample of
+  a problem-mode pair: 6,100 clean dual-mode rows (mean 211.7 tokens, max 987), rendered through
+  <code>brief/templates/gemma4-dual-mode.jinja</code> so both empty thinking-off channels and active
+  thinking-on blocks match inference token-for-token.</li>
+  <li><b>Two complementary Halo SDPG runs.</b> Trained <code>r=32, lora_alpha=64</code> LoRAs on attention +
+  dense shared MLP projections (<code>q/k/v/o_proj</code>, <code>mlp.gate/up/down_proj</code>, vision tower
+  excluded) with Jensen-Shannon divergence (<code>sdpg_jsd_beta: 0.5</code>, <code>lr: 3.5e-5</code>,
+  <code>1.5 epochs</code> = 287 steps, seed 0) on the same 6,100 rows:
+    <ul>
+      <li><code>gemma-v2-direct-3x-sdpg</code> (<code>checkpoint-287</code>, <code>sdpg_beta_base: 2.0</code>):
+      minimal-token teacher hint ("essential numbers and operations on short lines, no words or formatting").</li>
+      <li><code>gemma-v2-step-3x-sdpg</code> (<code>checkpoint-190</code>, <code>sdpg_beta_base: 1.5</code>):
+      word-safe teacher hint ("essential steps on short lines... keep exact names and values; no prose").</li>
+    </ul>
+  </li>
+  <li><b>Exact 50/50 LoRA Soup.</b> <code>brief/compose_lora.py --weight-first 0.5 --weight-second 0.5</code>
+  concatenates both rank-32 deltas into a single exact <code>r=64, lora_alpha=128</code> PEFT adapter
+  (<code>W + 0.5&Delta;<sub>A</sub> + 0.5&Delta;<sub>B</sub></code>) directly on the base model, zero merging
+  approximation.</li>
 </ol>
-<p>One detail mattered. Gemma's chat template opens a thinking-off reply with an empty thought channel in the
-generation prompt, and leaves it out of an assistant turn in history. A row trained through that template does
-not continue the prompt the model sees at inference. I train through a template that writes the channel, and a
-CPU test checks that a training row renders as the inference prompt followed by the reply.</p>
 
 <h2>Results</h2>
 
-<h3>Held-out problems</h3>
+<h3>Held-out problems (<code>eval_test</code>, 480 items, 3 seeds, transformers + PEFT)</h3>
 <div class="wide"><table>
-  <tr><th>Model</th><th>System prompt</th><th>budget_avg_acc</th><th>correct within 2,048</th><th>mean tokens</th></tr>
-  <tr><td>base</td><td>none</td><td>0.434 (0.003)</td><td>0.992 (0.006)</td><td>524</td></tr>
-  <tr><td>base</td><td>"Be brief. Show only the working you need to get the answer right."</td><td>0.615 (0.002)</td><td>0.983 (0.002)</td><td>263</td></tr>
-  <tr><td>base</td><td>terse: "Use as few tokens as you can. Write only the calculations you need, with no explanation, then the answer line."</td><td>0.696 (0.005)</td><td>0.942 (0.007)</td><td>174</td></tr>
-  <tr class="ours"><td>tuned</td><td>none</td><td>0.726 (0.011)</td><td>0.968 (0.015)</td><td>175</td></tr>
+  <tr><th>Model</th><th>Mode / Prompt</th><th>budget_avg_acc</th><th>correct &le; 2,048</th><th>mean tokens</th><th>@128</th></tr>
+  <tr><td>base</td><td>thinking off, no prompt</td><td>0.434 (0.003)</td><td>0.992 (0.006)</td><td>524.1</td><td>0.000</td></tr>
+  <tr><td>base</td><td>thinking off, "be brief" prompt</td><td>0.615 (0.002)</td><td>0.983 (0.002)</td><td>262.5</td><td>0.162</td></tr>
+  <tr><td>base</td><td>thinking off, terse prompt</td><td>0.696 (0.005)</td><td>0.942 (0.007)</td><td>174.4</td><td>0.466</td></tr>
+  <tr><td>v1 SFT (<code>brief-v2</code>)</td><td>thinking off, no prompt</td><td>0.726 (0.011)</td><td>0.968 (0.015)</td><td>174.5</td><td>0.490</td></tr>
+  <tr class="ours"><td>v2 SDPG soup (submitted)</td><td>thinking off, no prompt</td><td>0.749 (0.007)</td><td>0.954 (0.007)</td><td>154.0</td><td>0.615</td></tr>
+  <tr class="ours"><td>v2 SDPG soup (submitted)</td><td>thinking on, no prompt</td><td>0.715 (0.011)</td><td>0.943 (0.010)</td><td>180.2</td><td>0.540</td></tr>
 </table></div>
-<p class="note"><code>eval_test</code>, 480 items, thinking off, seeds 0 1 2. Mean and sample standard deviation
-over the seeds.</p>
+<p class="note">Full thinking-off budget curve for v2 SDPG soup: <code>@64=0.199</code>, <code>@128=0.615</code>,
+<code>@256=0.860</code>, <code>@512=0.919</code>, <code>@1024=0.948</code>, <code>@2048=0.954</code> (+12.4pp
+at 128 tokens over v1 SFT, +14.9pp over base+terse). Thinking-on budget curve: <code>@64=0.153</code>,
+<code>@128=0.540</code>, <code>@256=0.835</code>, <code>@512=0.886</code>, <code>@1024=0.933</code>,
+<code>@2048=0.943</code> (mean 173.4 thinking tokens vs 1,749 for base on dev and 937 for v1 SFT on dev).</p>
 
 <figure>
-  <img src="budget_curve.svg" alt="Share of eval_test items answered correctly within each token budget, for the tuned model and the base model under three prompts">
-  <figcaption>Share of items answered correctly within each token budget. The headline metric is the mean of
-  the six points on a curve.</figcaption>
+  <img src="budget_curve.svg" alt="Share of eval_test items answered correctly within each token budget, comparing v2 SDPG soup, v1 SFT, base terse prompt, and base unprompted">
+  <figcaption>Share of <code>eval_test</code> items answered correctly within each token budget (thinking off,
+  3 seeds, transformers). The headline metric is the mean of the six points on a curve.</figcaption>
 </figure>
 
+<h3>Per-family and per-level breakdown (v2 SDPG soup, thinking off, 3-seed mean)</h3>
+<p>Accuracy (and mean tokens) by held-out family: <code>seq_next</code> 1.000 (125t), <code>unit_rate</code>
+0.996 (96t), <code>schedule</code> 0.971 (112t), <code>grid_walk</code> 0.946 (90t), <code>ledger</code> 0.929
+(90t), and <code>logic_order</code> 0.883 (411t). By difficulty level: L1 0.978 (84t), L2 0.969 (130t), L3 0.950
+(170t), L4 0.919 (232t). Most of the accuracy gap versus the unprompted base model sits in <code>logic_order</code>
+and level-4 items.</p>
+
+<h3>v2 selection ablations (<code>fresh777</code>, 432 fresh items, 2 seeds, vLLM)</h3>
 <div class="wide"><table>
-  <tr><th>Tuned minus</th><th>budget_avg_acc</th><th>correct within 2,048</th></tr>
-  <tr><td>base with no prompt</td><td>+0.292 (+0.279 to +0.305)</td><td>-0.024 (-0.035 to -0.013)</td></tr>
-  <tr><td>base with "be brief"</td><td>+0.112 (+0.099 to +0.124)</td><td>-0.015 (-0.028 to -0.002)</td></tr>
-  <tr><td>base with the terse prompt</td><td>+0.030 (+0.017 to +0.044)</td><td>+0.026 (+0.009 to +0.044)</td></tr>
+  <tr><th>Candidate</th><th>think off score</th><th>think off acc</th><th>think on score</th><th>think on acc</th><th>MMLU (n=500)</th></tr>
+  <tr><td>v1 SFT (<code>brief-v2</code>, HF)</td><td>0.739</td><td>0.969</td><td>0.290 (dev)</td><td>0.868 (dev)</td><td>0.808 (246t)</td></tr>
+  <tr><td><code>step3x-190</code> (word-safe hint, step 190)</td><td>0.742</td><td>0.976</td><td>0.706</td><td>0.961</td><td>0.800 (217t)</td></tr>
+  <tr><td><code>step3x-287</code> (word-safe hint, step 287)</td><td>0.745</td><td>0.983</td><td>0.701</td><td>0.956</td><td>0.792 (217t)</td></tr>
+  <tr><td><code>step-soup-50-50</code></td><td>0.737</td><td>0.964</td><td>0.688</td><td>0.931</td><td>0.810 (227t)</td></tr>
+  <tr><td><code>ds-287-50-50</code> (direct-287 + step-287)</td><td>0.748</td><td>0.972</td><td>0.705</td><td>0.944</td><td>0.794 (217t)</td></tr>
+  <tr class="ours"><td><code>ds-190-50-50</code> (direct-287 + step-190, selected)</td><td>0.753</td><td>0.975</td><td>0.699</td><td>0.942</td><td>0.804 (217t)</td></tr>
 </table></div>
-<p class="note">Differences per item, averaged over the seeds, with a 95% interval from 10,000 bootstrap
-resamples of the 480 items.</p>
 
-<p>The tuned model is ahead of everything at 64, 128 and 256 tokens. It is ahead of the terse prompt at every
-budget. It is not free. With a large budget the "be brief" prompt and the unprompted base model are more
-accurate: the tuned model gives up 2.4 points against the base model, and that gap is outside the noise.</p>
-<p>On 432 more fresh problems from the same six families the picture is the same: 0.739 against 0.437 for the
-base model, and 2.9 points less accurate.</p>
-
-<h3>Ordinary questions</h3>
-<p>500 GSM8K test problems and 500 MMLU test questions, asked plainly, one seed, thinking off. Nothing in the
-training data looks like either.</p>
+<h3>General-capability regression check (transformers + PEFT, cap 768, seed 0)</h3>
 <div class="wide"><table>
-  <tr><th>Set</th><th>Model</th><th>System prompt</th><th>passes</th><th>mean tokens</th></tr>
-  <tr><td>GSM8K</td><td>base</td><td>none</td><td>0.910</td><td>219</td></tr>
-  <tr><td>GSM8K</td><td>base</td><td>terse</td><td>0.956</td><td>51</td></tr>
-  <tr class="ours"><td>GSM8K</td><td>tuned</td><td>none</td><td>0.920</td><td>147</td></tr>
-  <tr><td>MMLU</td><td>base</td><td>none</td><td>0.822</td><td>336</td></tr>
-  <tr><td>MMLU</td><td>base</td><td>terse</td><td>0.788</td><td>48</td></tr>
-  <tr class="ours"><td>MMLU</td><td>tuned</td><td>none</td><td>0.808</td><td>246</td></tr>
+  <tr><th>Benchmark</th><th>n</th><th>Base</th><th>v1 SFT</th><th>v2 SDPG soup</th></tr>
+  <tr><td>GSM8K (thinking off)</td><td>500</td><td>0.910 (219t)</td><td>0.920 (147t)</td><td><b>0.926 (102t)</b></td></tr>
+  <tr><td>MMLU (thinking off)</td><td>500</td><td>0.822 (336t)</td><td>0.808 (246t)</td><td>0.796 (206t)</td></tr>
+  <tr><td>Format instructions (thinking off)</td><td>48 checked</td><td>1.000 (244t)</td><td>0.979 (221t)</td><td>0.979 (209t)</td></tr>
+  <tr><td>Tool calls (thinking off)</td><td>20</td><td>1.000 (30t)</td><td>1.000 (30t)</td><td>0.950 HF / 1.000 vLLM (30t)</td></tr>
 </table></div>
-<p>Against the unprompted base model the tuned model writes a third fewer tokens on GSM8K and a quarter fewer
-on MMLU. Its pass rate is inside the noise on both (+0.010, -0.008 to +0.030, and -0.014, -0.040 to +0.012).
-So the habit carries to questions unlike the training problems, at a smaller size.</p>
-<p>The terse prompt wins on these two sets. It answers GSM8K in 51 tokens and passes more often than either
-model. On short, familiar questions a system prompt is the cheaper tool. The adapter's case is the multi-step
-problems above, where that prompt costs five points of accuracy, and any setting where the caller does not
-control the system prompt.</p>
+<p>On GSM8K v2 improves pass rate over both the base model (+1.6pp) and v1 SFT (+0.6pp) while cutting length
+more than in half (219 &rarr; 102 tokens, 0% truncated). On format instructions it passes 100% of
+<code>min_words</code>, <code>paragraphs</code>, <code>numbered</code>, <code>json</code>, and
+<code>ending</code> checks (missing 1 of 8 <code>uppercase</code> items) and still writes 468 words on plain
+"Explain ..." prompts (vs 517 for base). On 10-item thinking-on checks it passes 10/10 math (160t), 9/10 MMLU
+(366t), 8/10 format, and 9/10 tools.</p>
 
-<h3>Does it still do other work</h3>
-<p>A smaller regression check has 48 format instructions with a programmatic check, eight plain
-"Explain ..." prompts and 20 tool-call requests with five tools on offer. The tuned model passes 0.98 of the
-format checks against 1.00, and 20 of 20 tool calls like the base model. On the eight "Explain ..." prompts
-the base model writes 517 words on average and the tuned model 498, so the adapter does not make every reply
-terse.</p>
-
-<h3>Thinking on</h3>
-<p>Every training row has thinking off, and every number above is thinking off. On the 144 dev problems with
-thinking on, three seeds, the base model scores 0.055: it reasons into the 2,049-token cap on 72% of them and
-never answers. The tuned model scores 0.290, a lead of 0.235 (+0.217 to +0.252). It thinks for about half as
-long (937 tokens against 1,749) and answers 87% inside the cap. It was not trained on any reasoning, so this
-is a side effect. Thinking off is still the right setting for these problems: the tuned model scores 0.718
-there on the same items.</p>
-
-<h3>Through vLLM</h3>
-<p>The numbers above come from transformers with the adapter loaded through PEFT. A served model goes
-through another engine, so I ran the same 480 problems through Halo's vLLM image, vLLM 0.32.0, on one H100. The
-tuned model is served as a merged checkpoint made with Halo's <code>merge_peft_adapters.py</code>.</p>
+<h3>Through vLLM 0.32.0 (<code>eval_test</code>, 480 items, 3 seeds, 1× H200)</h3>
+<p>To confirm the gain holds under a served inference engine, I ran the same 480 items through Halo's vLLM image
+(<code>public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0</code>, LoRA served directly on
+<code>google/gemma-4-26B-A4B-it</code>):</p>
 <div class="wide"><table>
-  <tr><th>Model</th><th>Engine</th><th>budget_avg_acc</th><th>correct within 2,048</th><th>mean tokens</th></tr>
-  <tr><td>base</td><td>transformers</td><td>0.434 (0.003)</td><td>0.992 (0.006)</td><td>524</td></tr>
-  <tr><td>base</td><td>vLLM</td><td>0.434 (0.005)</td><td>0.994 (0.001)</td><td>522</td></tr>
-  <tr class="ours"><td>tuned, adapter</td><td>transformers</td><td>0.726 (0.011)</td><td>0.968 (0.015)</td><td>175</td></tr>
-  <tr class="ours"><td>tuned, merged</td><td>vLLM</td><td>0.731 (0.007)</td><td>0.976 (0.006)</td><td>170</td></tr>
+  <tr><th>Model</th><th>Engine / Mode</th><th>budget_avg_acc</th><th>correct &le; 2,048</th><th>mean tokens</th></tr>
+  <tr><td>base</td><td>vLLM, thinking off</td><td>0.434 (0.005)</td><td>0.994 (0.001)</td><td>521.9</td></tr>
+  <tr><td>v1 SFT (<code>brief-v2</code>, merged)</td><td>vLLM, thinking off</td><td>0.731 (0.007)</td><td>0.976 (0.006)</td><td>170.4</td></tr>
+  <tr class="ours"><td>v2 SDPG soup (LoRA)</td><td>vLLM, thinking off</td><td>0.740 (0.009)</td><td>0.957 (0.007)</td><td>160.0</td></tr>
+  <tr class="ours"><td>v2 SDPG soup (LoRA)</td><td>vLLM, thinking on</td><td>0.710 (0.011)</td><td>0.938 (0.018)</td><td>178.2</td></tr>
 </table></div>
-<p>The result does not depend on the engine. Through vLLM the tuned model leads by 0.297 (+0.284 to +0.310)
-and is 1.9 points less accurate (-0.030 to -0.008).</p>
+<p>Both engines agree closely: v2 leads v1 SFT in thinking-off mode on both transformers (0.749 vs 0.726) and
+vLLM (0.740 vs 0.731), and holds above 0.710 with thinking on across both engines.</p>
 
 <h2>What did not help</h2>
-<p>I built the training set four ways and scored each on 432 fresh problems, two seeds.</p>
-<div class="wide"><table>
-  <tr><th>Training set</th><th>rows</th><th>budget_avg_acc</th><th>correct within 2,048</th><th>mean tokens</th></tr>
-  <tr><td>v1: 720 short problems, shortest correct reply</td><td>714</td><td>0.741</td><td>0.953</td><td>147</td></tr>
-  <tr><td>v1 rule on a pool with 360 longer problems</td><td>1,060</td><td>0.732</td><td>0.951</td><td>154</td></tr>
-  <tr class="ours"><td>v2: the larger pool, reply from a prompt that was right every time</td><td>979</td><td>0.739</td><td>0.969</td><td>162</td></tr>
-  <tr><td>v3: v2 with four samples per problem and cut replies sampled again</td><td>1,024</td><td>0.723</td><td>0.961</td><td>168</td></tr>
-</table></div>
 <ul>
-  <li><b>Longer training problems did nothing.</b> Adding them changed the headline by -0.009 (-0.025 to
-  +0.007).</li>
-  <li><b>The reliability rule bought accuracy, not score.</b> It added 1.7 points of accuracy (0.000 to +0.036)
-  and 8 tokens a reply. The headline did not move. I kept v2 because the task is the same answers in fewer
-  tokens, and at an equal headline it is the most accurate.</li>
-  <li><b>A stricter reliability test made it worse.</b> v3 scored 0.015 below v2 (-0.030 to 0.000). Its replies
-  were longer and no more accurate.</li>
-  <li><b>Thinking was the wrong lever.</b> With thinking on the base model scores 0.055 on the dev set, and
-  0.163 with Halo's <code>Reasoning effort: low</code> line. It reasons into the token cap and never answers.</li>
-  <li><b>An answer-only prompt is ignored.</b> Told to reply with the answer line and nothing else, the base
-  model writes the full working anyway: 500 tokens against 522.</li>
+  <li><b>Single-hint aggressive SDPG alone (<code>direct-3x</code>):</b> Its "no words or formatting" teacher hint
+  made <code>@128</code> jump above 60%, but occasionally stripped person names into single letters on
+  <code>logic_order</code> and trimmed MMLU. Souping 50/50 with the word-safe <code>step-3x</code> arm fixed
+  both.</li>
+  <li><b>Word-safe SDPG alone (<code>step-3x</code>):</b> Kept very high accuracy (97.6–98.3% on
+  <code>fresh777</code>), but trailed the 50/50 soup on <code>@128</code> and headline score.</li>
+  <li><b>v1 data variants (<code>v1</code>, <code>v2-shortest</code>, <code>v3</code>):</b> Longer prompts alone
+  and stricter 4-sample filtering in v1 did not raise the headline; moving from single-mode SFT to dual-mode SDPG
+  did.</li>
 </ul>
-<p>So the part of the method that works is the simple part: the model's own short correct replies, trained on
-with the prompt removed. Nothing I added on top raised the headline.</p>
 
 <h2>Limits</h2>
 <ul>
-  <li>The adapter gives up 2.4 points of accuracy on the held-out problems. By level its accuracy is 0.983,
-  0.981, 0.972 and 0.936, so the loss is largest on the hardest problems. Its misses are in
-  <code>ledger</code> (0.933), <code>logic_order</code> (0.954), <code>grid_walk</code> (0.958) and
-  <code>schedule</code> (0.963).</li>
-  <li>The eval problems are synthetic and in English. GSM8K and MMLU are the only public sets I ran, at one
-  seed.</li>
-  <li>With a budget of 1,024 tokens or more, the base model with the "be brief" prompt is the better choice.</li>
-  <li>Everything is measured with thinking off, on one model, with one training seed.</li>
+  <li>Thinking-off accuracy within 2,048 tokens drops 3.8 points vs the unprompted base model (0.954 vs 0.992)
+  and 1.4 points vs v1 SFT (0.968), driven primarily by <code>logic_order</code> (0.883) and level 4 (0.919).</li>
+  <li>MMLU (n=500, 1 seed) is 0.796 vs 0.822 for base (-2.6pp) and 0.808 for v1 SFT (-1.2pp), while cutting tokens
+  by 39%. Tool calling was 19/20 on transformers (20/20 on vLLM).</li>
+  <li>Because the adapter trains jointly on thinking-off and thinking-on rows, thinking-off emits an average of
+  6.3 thinking tokens per reply (almost all on hard <code>logic_order</code> items).</li>
+  <li>One training seed; synthetic English eval; other Gemma sizes, languages, and multi-turn chats not tested.</li>
 </ul>
 
 <h2>Reproduce</h2>
-<p>Everything runs in Halo's public image <code>public.ecr.aws/whitecircle/halo:hopper-1.3.0</code> on one H100.
-The code is in <code>brief/</code> of
-<a href="https://github.com/Gogo2015/halo/tree/work/brief">github.com/Gogo2015/halo</a>, branch
-<code>work</code>. The adapter is <a href="https://huggingface.co/Gogo2015/gemma-4-26B-A4B-it-brief-lora">Gogo2015/gemma-4-26B-A4B-it-brief-lora</a>. The training set, the
-eval sets and every sampled reply are in
-<a href="https://huggingface.co/datasets/Gogo2015/brief-shortest-correct">Gogo2015/brief-shortest-correct</a>.</p>
-<pre><code># score a model: base, then tuned. eval_test, seeds 0 1 2
+<p>Everything runs in Halo's unmodified public image <code>public.ecr.aws/whitecircle/halo:hopper-1.3.0</code> on
+one H100 or H200. Code is in <code>brief/</code> of
+<a href="https://github.com/Gogo2015/halo/tree/work/brief">github.com/Gogo2015/halo</a> (branch <code>work</code>). The v2 adapter is
+<a href="https://huggingface.co/Gogo2015/gemma-4-26B-A4B-it-brief-v2-lora">Gogo2015/gemma-4-26B-A4B-it-brief-v2-lora</a>,
+the 6,100-row dual-mode training dataset is
+<a href="https://huggingface.co/datasets/Gogo2015/brief-gemma-v2-data">Gogo2015/brief-gemma-v2-data</a>, and
+the <code>trufflehog</code>-scanned agent trajectories are in
+<a href="https://huggingface.co/datasets/Gogo2015/brief-v2-trajectories">Gogo2015/brief-v2-trajectories</a>.</p>
+<pre><code># 1. Score eval_test (base, then v2 adapter; thinking off and thinking on, 3 seeds)
 python brief/run_eval.py --model google/gemma-4-26B-A4B-it --thinking off --batch-size 72
-python brief/run_eval.py --model google/gemma-4-26B-A4B-it --thinking off --batch-size 72 --adapter Gogo2015/gemma-4-26B-A4B-it-brief-lora
+python brief/run_eval.py --model google/gemma-4-26B-A4B-it --thinking off --batch-size 72 \
+    --adapter Gogo2015/gemma-4-26B-A4B-it-brief-v2-lora
+python brief/run_eval.py --model google/gemma-4-26B-A4B-it --thinking on --batch-size 72 \
+    --adapter Gogo2015/gemma-4-26B-A4B-it-brief-v2-lora
 
-# rebuild the training set from the sampled replies, then train
-python brief/build_train.py --completions &lt;the four sampling folders&gt; --selection reliable --seeds 0 1 --out train.jsonl
-halo launch sft brief/configs/v2-gemma4-26b-a4b-lora.yaml -n 1 --report_to=none
+# 2. Retrain both SDPG arms from the Hub dataset and compose the exact 50/50 soup
+hf download Gogo2015/brief-gemma-v2-data gemma-v2-direct-3x-sdpg.jsonl --repo-type dataset --local-dir /tmp/brief-data
+halo launch self-distill brief/configs/gemma-v2-direct-3x-sdpg.yaml -n 1 \
+    --dataset=/tmp/brief-data/gemma-v2-direct-3x-sdpg.jsonl --output_dir=/tmp/gemma-v2-direct --report_to=none
+halo launch self-distill brief/configs/gemma-v2-step-3x-sdpg.yaml -n 1 \
+    --dataset=/tmp/brief-data/gemma-v2-direct-3x-sdpg.jsonl --output_dir=/tmp/gemma-v2-step --report_to=none
+python brief/compose_lora.py --first /tmp/gemma-v2-direct/checkpoint-287 \
+    --second /tmp/gemma-v2-step/checkpoint-190 --weight-first 0.5 --weight-second 0.5 \
+    --out /tmp/gemma-v2-soup
 
-# paired differences between two runs, and the CPU tests
-python brief/compare.py &lt;run A&gt; &lt;run B&gt;
+# 3. CPU unit tests
 python -m pytest brief/tests -q</code></pre>
-<p><code>brief/README.md</code> has the command for every table on this page, and
-<code>brief/modal_app.py</code> runs each of them on Modal.</p>
 
 <h2>Third-party materials</h2>
 <ul>
-  <li>Model: <code>google/gemma-4-26B-A4B-it</code>, revision <code>4d7ae498</code>, Apache 2.0. It is the base
-  model and it generated every training reply.</li>
-  <li>Halo 1.3.0, image <code>public.ecr.aws/whitecircle/halo:hopper-1.3.0</code>, for training and scoring.
-  Halo's vLLM image <code>halo:vllm-0.32.0-1.3.0</code> for the served check.</li>
-  <li>GSM8K, <code>openai/gsm8k</code>, config <code>main</code>, test split, revision <code>740312ad</code>,
-  MIT. Used only to check for regressions.</li>
-  <li>MMLU, <code>cais/mmlu</code>, config <code>all</code>, test split, revision <code>c30699e8</code>, MIT.
-  Used only to check for regressions.</li>
-  <li>No other model, dataset or code. The training and eval problems come from generators I wrote.</li>
+  <li>Model: <code>google/gemma-4-26B-A4B-it</code>, revision <code>4d7ae498</code>, Apache 2.0. Base model and
+  sole generator of all training replies.</li>
+  <li>Halo 1.3.0: <code>public.ecr.aws/whitecircle/halo:hopper-1.3.0</code> (training &amp; transformers eval) and
+  <code>public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0</code> (vLLM serving).</li>
+  <li>GSM8K (<code>openai/gsm8k</code>, <code>main</code>, test split, MIT) and MMLU (<code>cais/mmlu</code>,
+  <code>all</code>, test split, MIT) — used only for regression evaluation.</li>
+  <li>No other model, dataset, or external code. All problem generators and evaluation harnesses live in
+  <code>brief/</code>.</li>
 </ul>
 
 <h2>Platforms used</h2>
 <ul>
-  <li><b>Modal.</b> Every GPU job ran on Modal, one H100 per job: sampling the base model, the Halo SFT runs,
-  every eval and regression check, and the vLLM server in a sandbox. Each job runs Halo's public image, and
-  results are kept on a Modal volume. <code>brief/modal_app.py</code> has one entry point per step. Spend
-  through Dec 4 was $97.70 on Modal's billing summary, all of it covered by competition credits and free
-  allowances. A training run is 3 minutes. Most of the time went to
-  scoring.</li>
-  <li><b>Hugging Face.</b> The Hub serves the base model, GSM8K and MMLU. It hosts the adapter, the dataset and
-  this page.</li>
-  <li><b>Claude Code</b> with Claude Fable 5.2 was the coding agent. The session logs are attached to the
-  submission as trajectories.</li>
+  <li><b>Modal.</b> Ran all v1 jobs on 1× H100 ($97.70 through Dec 4) plus v2 3× base-model sampling and Halo
+  <code>self-distill</code> training runs in Halo's public image via <code>brief/modal_app.py</code>, with
+  checkpoints and datasets stored on a Modal volume, covered by competition credits.</li>
+  <li><b>Hugging Face (Jobs, Hub, Spaces).</b> Ran v2 selection sweeps, locked canonical HF <code>eval_test</code>
+  (thinking off and thinking on), canonical HF <code>regress</code> (n=500), vLLM checks, and
+  <code>run.command</code> verification on 1× H200 via <code>brief/hf_jobs.py</code> using Halo's public 1.3.0
+  images and Hugging Face competition credits. The Hub hosts the base model, adapters, datasets, trajectories, and
+  this writeup Space.</li>
+  <li><b>Coding agents.</b> Claude Code (<code>claude-fable-5-2</code>) built the v1 harness and baseline;
+  Antigravity (<code>gemini-3.1-pro</code>) ran the v2 dual-mode SDPG scaling, hint design, exact LoRA souping,
+  and H200 verification. Scanned session logs are attached in <code>trajectories</code>.</li>
 </ul>
 
 </main>

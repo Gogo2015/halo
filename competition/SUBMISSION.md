@@ -10,45 +10,43 @@
 
 ## What changed and why
 
-Gemma 4 26B A4B answers a short reasoning problem correctly and spends about 524 tokens on it. This
-submission is a LoRA that makes it answer in fewer tokens with no system prompt. The base model answers 1,080
-generated problems under two system prompts that ask for a short reply. For each problem the shortest correct
-reply from a prompt that was right on every sample is kept, and Halo SFT trains on the 979 kept rows with the
-system prompt removed. The eval, the data builder, the configs and the summary of every run are in `brief/`.
-Nothing in `halo/` is changed.
+Gemma 4 26B A4B spends 524.1 tokens on short multi-step problems with thinking off, and hits the 2,049-token cap on
+most items with thinking on (score 0.0552 on dev). This v2 submission upgrades our earlier v1 SFT adapter (`0.7263`
+off, `0.2901` on dev) to a dual-mode exact 50/50 LoRA soup (`r=64, lora_alpha=128`) trained with Halo
+privileged-context self-distillation (`self-distill` / SDPG) across 6,100 reliable dual-mode rows sampled solely from
+base `google/gemma-4-26B-A4B-it` on 3,240 training-family problems. Two complementary `r=32` SDPG arms (concise
+direct hint + word-safe step hint, attention + dense shared MLP, vision tower excluded) are combined via
+`brief/compose_lora.py`. Nothing in `halo/` is changed.
 
 ## Result
 
-`budget_avg_acc` on `brief/data/eval_test.jsonl`: exact-match accuracy within B completion tokens, averaged
-over B = 64, 128, 256, 512, 1024 and 2048. 480 problems from six families held out of training, no system
-prompt, thinking off, three sampling seeds, one H100, training seed 0.
+`budget_avg_acc` on `brief/data/eval_test.jsonl` (480 items from six unseen families, exact match on `Answer:`, mean
+of `acc_at[B]` over B = 64..2048), no system prompt, seeds 0 1 2, transformers + PEFT, 1× H200, training seed 0:
 
-| | base model | adapter |
-|---|---|---|
-| budget_avg_acc | 0.434 | 0.7262 |
-| correct within 2,048 tokens | 0.9917 | 0.968 |
-| mean completion tokens | 524 | 174.6 |
+| Metric | base (think off) | v2 SDPG soup (think off) | v2 SDPG soup (think on) |
+|---|---|---|---|
+| `budget_avg_acc` | 0.4339 | **0.7491** | **0.715** |
+| correct within 2,048 | 0.9917 | 0.9542 | 0.9431 |
+| mean completion tokens | 524.1 | **154.0** | **180.2** |
+| correct within 128 tokens | 0.0 | **0.6146** | 0.5396 |
 
-- Base model under a "be brief" system prompt: 0.6147. Under a terse system prompt: 0.6963.
-- Through vLLM 0.32.0 with the merged checkpoint: 0.434 for the base model and 0.731 for the adapter.
-- 432 other fresh problems: 0.4372 and 0.7386.
-- 500 GSM8K test problems: pass rate 0.91 and 0.92, mean tokens 218.8 and 147.2.
-- 500 MMLU test questions: pass rate 0.822 and 0.808, mean tokens 336 and 245.6.
-- Dev set with thinking on: 0.0552 and 0.2901.
-- The slice that `run.command` scores, 48 problems at seed 0: 0.4341 and 0.6944.
+- Against v1 SFT (`brief-v2`, transformers, thinking off): `0.7491` vs `0.7263` headline (`0.9542` vs `0.9681` correct).
 
-The other measured points are in `result.points` of the manifest.
+- Base under system prompts on `eval_test`: `0.6147` ("be brief"), `0.6963` (terse, `0.9417` correct).
+- Through vLLM 0.32.0 on `eval_test` (3 seeds): `0.7399` (`0.9569` correct, `160.0t`) thinking off vs `0.4339` base; `0.7097` (`0.9375` correct) thinking on.
+- 432 fresh items (`fresh777`, vLLM, 2 seeds): `0.7533` off (vs `0.4371` base, `0.7076` base terse), `0.6985` on.
+- Canonical HF `regress` (n=500, cap 768): GSM8K `0.926` in `102.2t` (vs `0.91` / `218.9t` base), MMLU `0.796` in `206.3t` (vs `0.822` / `336.0t`), Format `0.9792` (vs `1.0`), Tools `0.95` HF / `1.0` vLLM (vs `1.0`).
+- `run.command` slice (48 items, seed 0, same H200 job): `0.434` base vs `0.7292` v2 Hub adapter.
+
+All other measured points (including v1/v2 ablations and slowdowns) are in `result.points` of `competition/submission.yaml`.
 
 ## How to reproduce
 
 ```bash
-bash -c "if [ -f brief/run_eval.py ]; then python brief/run_eval.py --model google/gemma-4-26B-A4B-it --adapter Gogo2015/gemma-4-26B-A4B-it-brief-lora --thinking off --limit 48 --seeds 0 --batch-size 48; else python -c \"import io, tarfile, urllib.request as u; t = tarfile.open(fileobj=io.BytesIO(u.urlopen('https://github.com/Gogo2015/halo/archive/e56dddcb4db60b8f14aad56127901edcf3407d5e.tar.gz').read())); t.extractall('/tmp/brief_harness', [m for m in t if '/brief/' in m.name], filter='data')\" && PYTHONPATH=. python /tmp/brief_harness/halo-e56dddcb4db60b8f14aad56127901edcf3407d5e/brief/run_eval.py --model google/gemma-4-26B-A4B-it --thinking off --limit 48 --seeds 0 --batch-size 48; fi"
+bash -c "if [ -f brief/run_eval.py ]; then python brief/run_eval.py --model google/gemma-4-26B-A4B-it --adapter Gogo2015/gemma-4-26B-A4B-it-brief-v2-lora --thinking off --limit 48 --seeds 0 --batch-size 48; else python -c \"import io, tarfile, urllib.request as u; t = tarfile.open(fileobj=io.BytesIO(u.urlopen('https://github.com/Gogo2015/halo/archive/e56dddcb4db60b8f14aad56127901edcf3407d5e.tar.gz').read())); t.extractall('/tmp/brief_harness', [m for m in t if '/brief/' in m.name], filter='data')\" && PYTHONPATH=. python /tmp/brief_harness/halo-e56dddcb4db60b8f14aad56127901edcf3407d5e/brief/run_eval.py --model google/gemma-4-26B-A4B-it --thinking off --limit 48 --seeds 0 --batch-size 48; fi"
 ```
 
-One H100, 5.6 minutes with the model download. It scores the adapter on 48 of the 480 problems and
-prints the summary. `brief/` is new in this submission, so on the base commit the command downloads `brief/`
-from the public fork at commit e56dddcb into `/tmp` and scores the base model, with no adapter, on the same 48
-problems. With the model already cached, the base commit took 287 s and the submission 185 s. The full eval is `finetune.eval_command`, and the training run is `finetune.command`.
+1× H200, 4.1 minutes cold (243 s cold base, 215 s cached base, 139 s cached v2 Hub adapter, zero files left in `/workspace`). Full evaluation is `finetune.eval_command`, and full two-arm SDPG + soup training is `finetune.command`.
 
 ## What it builds on
 
@@ -56,9 +54,9 @@ Nothing. `builds_on` is empty.
 
 ## Limits
 
-The adapter is less accurate than the unprompted base model, 0.968 against 0.9917. A system prompt gets most
-of the gain with no training: the adapter leads the terse prompt by 0.0299. There is one training seed. The
-eval problems are generated and in English. Training and scoring used thinking off.
+Thinking-off accuracy within 2,048 tokens is lower than the unprompted base model (`0.9542` vs `0.9917`) and v1 SFT
+(`0.9681`). MMLU at n=500 drops from `0.822` to `0.796` (1 seed), tool calling is `0.95` on HF (`1.0` on vLLM),
+single training seed, synthetic English eval.
 
 ## Acknowledgment
 

@@ -6,14 +6,15 @@ Goal: the same answers in fewer generated tokens. A local model that reasons for
 needs 200 is slow for no gain. The tuned model should keep the base model's accuracy on multi-step problems and
 spend fewer completion tokens, reasoning included.
 
-Status, 2026-12-04: data v2 is the candidate. On `eval_test` (480 items, three seeds, no system prompt) it
-scores 0.726, against 0.434 for the base model, 0.615 for the base model under a "be brief" system prompt and
-0.696 under a terse one. It writes 175 tokens a reply against 524. It is correct on 0.968 of the items and the
-unprompted base model on 0.992. That gap is clear of the noise, and 432 other fresh items show the same one.
-Through vLLM the merged model scores 0.731 against 0.434. On 500 GSM8K and 500 MMLU questions its pass rate is
-inside the noise of the base model's, with a third and a quarter fewer tokens. A regression check on format
-instructions and tool calls shows no drop. Data v1 scores the same as v2 on the headline and is less accurate,
-and data v3 scored below v2.
+Status, 2026-12-07: **v2 dual-mode SDPG 50/50 soup (`gemma-v2-direct-step190-50-50`)** is the candidate. On
+locked `eval_test` (480 items, three seeds, no system prompt, transformers + PEFT, 1× H200) with **thinking off** it
+scores **0.7491 ± 0.0067** (`@128=0.6146`), against 0.4340 for the base model, 0.6147 under "be brief", 0.6963 under
+terse, and 0.7263 for v1 SFT (`brief-v2`), in **154.0 tokens** against 524.1 (and 174.5 for v1 SFT). Accuracy within
+2,048 tokens is 0.9542 against 0.9917 for the unprompted base model and 0.9681 for v1 SFT. With **thinking on** on
+`eval_test` it scores **0.7150 ± 0.0107** (0.9431 correct, 180.2 tokens, 173.4 thinking tokens), against 0.0552 for
+base and 0.2901 for v1 SFT on `eval_dev`. On 500 GSM8K and 500 MMLU questions (transformers, seed 0) it scores 0.926
+in 102.2 tokens on GSM8K (beating base 0.910/218.9t and v1 0.920/147.2t), 0.796 in 206.3 tokens on MMLU (vs base
+0.822/336.0t), 0.9792 on 48 checked format instructions, and 0.950 on 20 tool calls (1.000 through vLLM).
 
 The sets the configs train on are in `train/`, the eval sets in `data/`, and a summary of every run in
 `results/`. The writeup is `competition/space/index.html`.
@@ -626,3 +627,80 @@ for the adapter too unless `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` is
 did and the plain image does not. `run_eval.py` now sets it when the caller has not, and the judged commands
 use batches of 72 and 48. `halo launch` reads the dataset path against `/workspace`, so the checkout has to be
 mounted there, as Halo's own launcher mounts it.
+
+## v2: 3× Dual-Mode SDPG + Exact 50/50 LoRA Soup, 2026-12-07
+
+Upgrades `ft-gemma` from single-mode SFT (`brief-v2`, 979 rows, thinking off only) to **dual-mode
+privileged-context self-distillation (Halo `self-distill` / SDPG)** at 3× problem scale plus exact 50/50 LoRA
+souping (`brief/compose_lora.py`).
+
+### Data & training
+
+- **Pool**: 3,240 unique `TRAIN_FAMILIES` problems (`fresh4004` + `fresh5005`, levels 1–8) sampled from base
+  `google/gemma-4-26B-A4B-it` in both `thinking=off` and `thinking=on` modes under concise `direct` and
+  `be brief` prompts (16,010 samples, 14,907 correct). Filtered by
+  `brief/build_train.py --selection reliable --max-tokens 1024 --drop-prompt-leaks` to **6,100 clean dual-mode
+  rows** (mean 211.7 tokens, max 987), hosted at `Gogo2015/brief-gemma-v2-data` and rendered via
+  `brief/templates/gemma4-dual-mode.jinja`.
+- **Two complementary SDPG arms** (`r=32, lora_alpha=64` on attention + dense shared MLP `q/k/v/o_proj` and
+  `mlp.gate/up/down_proj`, vision tower excluded, `sdpg_loss: jensen_shannon`, `sdpg_jsd_beta: 0.5`,
+  `lr: 3.5e-5`, 1.5 epochs = 287 steps, seed 0):
+  1. `brief/configs/gemma-v2-direct-3x-sdpg.yaml` (`checkpoint-287`, `sdpg_beta_base: 2.0`): concise-working hint
+     driving `@128` past 61%.
+  2. `brief/configs/gemma-v2-step-3x-sdpg.yaml` (`checkpoint-190`, `sdpg_beta_base: 1.5`): word-safe step-by-step
+     hint preventing `logic_order` name-abbreviation loops and protecting MMLU/format accuracy.
+- **Exact 50/50 LoRA soup**: `brief/compose_lora.py --weight-first 0.5 --weight-second 0.5` concatenates both
+  rank-32 adapters into a single exact `r=64, lora_alpha=128` PEFT adapter directly on
+  `google/gemma-4-26B-A4B-it` (`Gogo2015/gemma-4-26B-A4B-it-brief-v2-lora`).
+
+### Selection sweeps (vLLM 0.32.0 on 1× H200)
+
+| Candidate | `eval_dev` off | `eval_dev` on | `fresh777` off (2 seeds) | `fresh777` on (2 seeds) | GSM8K (n=500) | MMLU (n=500) | Format (48) | Tools (20) |
+|---|---|---|---|---|---|---|---|---|
+| `step3x-190` | 0.7342 / 95.1% | 0.7041 / 94.9% | 0.7417 / 97.6% | 0.7056 / 96.1% | 0.930 (109t) | 0.800 (217t) | 0.958 | 1.000 |
+| `step3x-287` | 0.7253 / 95.1% | 0.6921 / 94.0% | 0.7450 / 98.3% | 0.7014 / 95.6% | 0.926 (110t) | 0.792 (217t) | 0.979 | 1.000 |
+| `step-soup-50-50` | 0.7160 / 94.0% | 0.6968 / 95.1% | 0.7369 / 96.4% | 0.6879 / 93.1% | 0.918 (118t) | 0.810 (227t) | 1.000 | 1.000 |
+| `ds-287-50-50` | 0.7276 / 94.0% | 0.6840 / 91.2% | 0.7477 / 97.2% | 0.7051 / 94.4% | 0.924 (107t) | 0.794 (217t) | 0.979 | 1.000 |
+| **`ds-190-50-50` (selected)** | 0.7265 / 94.7% | 0.6894 / 92.6% | **0.7533 / 97.5%** | 0.6985 / 94.2% | 0.924 (106t) | 0.804 (217t) | 0.958 | 1.000 |
+
+### Locked canonical `eval_test` & `regress` (transformers + PEFT on 1× H200)
+
+`eval_test` (480 items, seeds 0 1 2, batch 96, no system prompt):
+
+| Mode | `budget_avg_acc` | `@64` | `@128` | `@256` | `@512` | `@1024` | `@2048` (`accuracy`) | mean tokens | thinking tokens |
+|---|---|---|---|---|---|---|---|---|---|
+| **thinking off** | **0.7491 (0.0067)** | 0.1993 | 0.6146 | 0.8597 | 0.9188 | 0.9479 | 0.9542 (0.0072) | 154.0 (5.9) | 6.3 |
+| **thinking on** | **0.7150 (0.0107)** | 0.1535 | 0.5396 | 0.8347 | 0.8861 | 0.9333 | 0.9431 (0.0098) | 180.2 (3.8) | 173.4 |
+
+Canonical HF `regress` (n=500 math/knowledge, cap 768, seed 0, `results/regress/gemma-v2-final-regress-n500/summary.json`):
+- `thinking_off`: GSM8K **0.926** (102.2t, 0% trunc), MMLU **0.796** (206.3t, 0.2% trunc), Format **0.9792** (208.9t; `open` plain Explain = 468 words), Tools **0.950** (19/20; 20/20 on vLLM).
+- `thinking_on` (n=10): GSM8K **1.00** (159.7t), MMLU **0.90** (365.8t), Format **0.80**, Tools **0.90**.
+
+### Through vLLM 0.32.0 & `run.command` verification (1× H200)
+
+`eval_test` through Halo's vLLM image (`public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0`, LoRA served on 1× H200,
+480 items, seeds 0 1 2):
+- **thinking off**: `0.7399 ± 0.0088`, `acc = 0.9569 ± 0.0067`, `160.0t` (`2.6t` thinking), `@128=0.5924` (vs base `0.4339` and v1 merged `0.7310`).
+- **thinking on**: `0.7097 ± 0.0108`, `acc = 0.9375 ± 0.0178`, `178.2t` (`171.8t` thinking).
+
+`run.command` 48-item slice verification (`results/repro_h200/`, 1× H200, Halo 1.3.0 image, Hub adapter
+`Gogo2015/gemma-4-26B-A4B-it-brief-v2-lora`, same job, `clean_workspace=True`):
+- Base model: `0.43403` (`1.000` acc, `508.2t`) — `243 s` cold (with model download) / `215 s` cached (identical score).
+- v2 Hub adapter: **`0.72917`** (`0.95833` acc, `145.9t`) — `139 s` cached (beats v1 SFT slice `0.69444`).
+
+```bash
+# Retrain both SDPG arms from Hub dataset and compose 50/50 soup
+hf download Gogo2015/brief-gemma-v2-data gemma-v2-direct-3x-sdpg.jsonl --repo-type dataset --local-dir /tmp/brief-data
+halo launch self-distill brief/configs/gemma-v2-direct-3x-sdpg.yaml -n 1 \
+    --dataset=/tmp/brief-data/gemma-v2-direct-3x-sdpg.jsonl --output_dir=/tmp/gemma-v2-direct --report_to=none
+halo launch self-distill brief/configs/gemma-v2-step-3x-sdpg.yaml -n 1 \
+    --dataset=/tmp/brief-data/gemma-v2-direct-3x-sdpg.jsonl --output_dir=/tmp/gemma-v2-step --report_to=none
+python brief/compose_lora.py --first /tmp/gemma-v2-direct/checkpoint-287 \
+    --second /tmp/gemma-v2-step/checkpoint-190 --weight-first 0.5 --weight-second 0.5 --out /tmp/gemma-v2-soup
+
+# Evaluate locked eval_test (thinking off and on) via brief/hf_jobs.py or directly in Halo 1.3.0
+python brief/run_eval.py --model google/gemma-4-26B-A4B-it --thinking off --batch-size 72 \
+    --adapter Gogo2015/gemma-4-26B-A4B-it-brief-v2-lora
+python brief/run_eval.py --model google/gemma-4-26B-A4B-it --thinking on --batch-size 72 \
+    --adapter Gogo2015/gemma-4-26B-A4B-it-brief-v2-lora
+```
