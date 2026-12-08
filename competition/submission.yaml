@@ -128,7 +128,7 @@ partner:
 # ------------------------------------------------------------------------------------------------------------
 # 7. Which submission is judged, and the rest                                                   (every track)
 # ------------------------------------------------------------------------------------------------------------
-final_review: false
+final_review: true
 trajectories: ["https://huggingface.co/datasets/Gogo2015/brief-v2-trajectories"]
 builds_on: []
 writeup: "https://huggingface.co/spaces/Gogo2015/brief"
