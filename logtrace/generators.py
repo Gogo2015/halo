@@ -6,8 +6,8 @@ Designed specifically for hybrid Mamba-2 + Attention reasoning models (Nemotron-
 3. incident_rca: Microservice dependency cascade logs with deploy faults, config flips, retries, and red herrings
 4. flag_rollout: Feature-flag & canary config rollout logs (DEFAULT/RULE/OVERRIDE/KILLSWITCH/USER_TIER/REGION)
 
-ID items use compact key=value logs (28-48 lines).
-OOD items use ~2.2x longer logs (75-120 lines), unseen syslog/prose syntax, and deeper rollback/cascade chains.
+ID items use compact key=value logs (20-34 lines).
+OOD items use ~2.2x longer logs (48-74 lines), unseen syslog/prose syntax, and deeper rollback/cascade chains.
 """
 
 from __future__ import annotations
@@ -64,8 +64,8 @@ def generate_kv_tx(seed: int, ood: bool = False) -> LogItem:
     committed: dict[str, int | None] = {k: rng.randint(5, 40) for k in keys}
     init_committed = dict(committed)
 
-    n_tx = rng.randint(9, 13) if ood else rng.randint(5, 7)
-    noise_rate = 0.42 if ood else 0.25
+    n_tx = rng.randint(7, 9) if ood else rng.randint(4, 5)
+    noise_rate = 0.38 if ood else 0.22
 
     lines: list[str] = []
     ts_idx = 0
@@ -106,7 +106,7 @@ def generate_kv_tx(seed: int, ood: bool = False) -> LogItem:
             active[tid] = {
                 "ops": [],  # list of (op, key, val)
                 "savepoints": {},  # sp_name -> len(ops)
-                "steps_left": rng.randint(4, 6) if ood else rng.randint(2, 4),
+                "steps_left": rng.randint(3, 4) if ood else rng.randint(2, 3),
                 "sp_count": 0,
             }
             emit("BEGIN", f"tx={tid}", f"begin transaction {tid}")
@@ -190,7 +190,7 @@ def generate_kv_tx(seed: int, ood: bool = False) -> LogItem:
         "- ABORT discards all buffered writes of that transaction.\n"
         "- On COMMIT, surviving buffered writes apply in order to the committed state (ADD on a NULL/deleted key stays NULL).\n\n"
         "Log:\n" + "\n".join(lines) + "\n\n"
-        f"Question: What is the final committed value of `{target_key}` (integer or NULL)?\n"
+        f"Question: What is the final committed value of `{target_key}` (integer or NULL)? Be concise.\n"
         "End your response with exactly one line: Final answer: <value>"
     )
     spec = {"init": init_committed, "target": target_key, "ops": op_log, "ood": ood}
@@ -232,8 +232,8 @@ def generate_rbac_audit(seed: int, ood: bool = False) -> LogItem:
     direct_deny: dict[str, set[str]] = {u: set() for u in users}
     group_deny: dict[str, set[str]] = {g: set() for g in groups}
 
-    n_events = rng.randint(52, 74) if ood else rng.randint(24, 34)
-    noise_rate = 0.35 if ood else 0.20
+    n_events = rng.randint(36, 48) if ood else rng.randint(16, 22)
+    noise_rate = 0.30 if ood else 0.18
 
     lines: list[str] = []
     op_log: list[tuple] = []
@@ -318,7 +318,18 @@ def generate_rbac_audit(seed: int, ood: bool = False) -> LogItem:
     explicit_allow = has_direct_allow or bool(allow_groups)
     ans = "ALLOW" if (explicit_allow and not explicit_deny) else "DENY"
 
+    rel_trace: list[str] = []
+    for entry in op_log:
+        act = entry[0]
+        if (
+            (act in ("GROUP_ADD", "GROUP_REM") and entry[1] == target_user)
+            or (act in ("GRANT_USER", "REVOKE_USER", "DENY_USER", "CLEAR_DENY_USER") and entry[1] == target_user and entry[2] == target_res)
+            or (act in ("GRANT_GROUP", "REVOKE_GROUP", "DENY_GROUP", "CLEAR_DENY_GROUP") and entry[2] == target_res)
+        ):
+            rel_trace.append(f"{act} {entry[1]} {entry[2]}")
+
     trace = (
+        f"Relevant events for {target_user}/{target_res}: {'; '.join(rel_trace) if rel_trace else 'none'}.\n"
         f"Final groups for {target_user}: {u_groups}.\n"
         f"On {target_res}: direct_allow={has_direct_allow}, allow_groups={allow_groups}; "
         f"direct_deny={has_direct_deny}, deny_groups={deny_groups}.\n"
@@ -333,7 +344,7 @@ def generate_rbac_audit(seed: int, ood: bool = False) -> LogItem:
         "- Any active explicit DENY (direct on user OR on any group the user currently belongs to) overrides every ALLOW.\n"
         "- Leaving a group immediately removes inherited ALLOWs and DENYs from that group.\n\n"
         "Log:\n" + "\n".join(lines) + "\n\n"
-        f"Question: At the end of the log, is user `{target_user}` allowed access to `{target_res}`? Answer ALLOW or DENY.\n"
+        f"Question: At the end of the log, is user `{target_user}` allowed access to `{target_res}`? Answer ALLOW or DENY. Be concise.\n"
         "End your response with exactly one line: Final answer: <ALLOW or DENY>"
     )
     spec = {"target_user": target_user, "target_res": target_res, "ops": op_log, "ood": ood}
@@ -379,7 +390,7 @@ def generate_incident_rca(seed: int, ood: bool = False) -> LogItem:
     # Build chronological events: harmless deploys/recoveries + true fault at root_svc + cascade up to symptom_svc
     events: list[tuple[str, str, str]] = []
     # 1. Early harmless deploys/flips (some on distractors, some rolled back cleanly)
-    n_decoy = rng.randint(14, 22) if ood else rng.randint(6, 10)
+    n_decoy = rng.randint(12, 16) if ood else rng.randint(5, 8)
     used_evs = {root_ev}
 
     def next_ev() -> str:
@@ -461,8 +472,8 @@ def generate_incident_rca(seed: int, ood: bool = False) -> LogItem:
         "- Follow UPSTREAM_ERR events backward along the failing dependency chain to find the deepest unrecovered FAULT_START.\n"
         "- Ignore deploys marked HEALTHY, transient retries, and faults that have a matching FAULT_RECOVERED/RESOLVED event.\n\n"
         "Log:\n" + "\n".join(lines) + "\n\n"
-        "Question: Identify the root-cause service and fault event ID in the exact format `<SERVICE>/<EVENT_ID>` (e.g., `PAYMENT-SVC/EV-412`).\n"
-        "End your response with exactly one line: Final answer: <SERVICE>/<EVENT_ID>"
+        "Question: Identify the root-cause service and fault event ID in the format `<service>/<event_id>` (case-insensitive, e.g., `payment-svc/EV-412`). Be concise.\n"
+        "End your response with exactly one line: Final answer: <service>/<event_id>"
     )
     spec = {"chain": chain, "root_ev": root_ev, "fault": fault_kind, "edges": edges, "ood": ood}
     return LogItem(
@@ -507,8 +518,8 @@ def generate_flag_rollout(seed: int, ood: bool = False) -> LogItem:
     region_rule: dict[tuple[str, str], str | None] = {}
     tier_rule: dict[tuple[str, str], str | None] = {}
 
-    n_events = rng.randint(52, 74) if ood else rng.randint(24, 34)
-    noise_rate = 0.35 if ood else 0.20
+    n_events = rng.randint(36, 48) if ood else rng.randint(16, 22)
+    noise_rate = 0.30 if ood else 0.18
 
     lines: list[str] = []
     op_log: list[tuple] = []
@@ -609,7 +620,19 @@ def generate_flag_rollout(seed: int, ood: bool = False) -> LogItem:
     else:
         ans, why = df, f"DEFAULT={df}"
 
+    rel_flag: list[str] = []
+    for entry in op_log:
+        act = entry[0]
+        if act in ("USER_PROFILE", "UPDATE_USER") and entry[1] == target_user:
+            rel_flag.append(f"{act} {entry[1]}({entry[2]},{entry[3]})")
+        elif (
+            (act in ("KILL_ON", "KILL_OFF", "SET_DEFAULT", "SET_REGION", "CLEAR_REGION", "SET_TIER", "CLEAR_TIER") and entry[1] == target_flag)
+            or (act in ("SET_USER_OVR", "CLEAR_USER_OVR") and entry[1] == target_flag and entry[2] == target_user)
+        ):
+            rel_flag.append(" ".join(str(x) for x in entry))
+
     trace = (
+        f"Relevant events for {target_flag}/{target_user}: {'; '.join(rel_flag) if rel_flag else 'none'}.\n"
         f"User {target_user} final profile: region={ur}, tier={ut}.\n"
         f"For flag {target_flag}: killswitch={ks}, user_ovr={uo}, region_rule({ur})={rr}, tier_rule({ut})={tr}, default={df}.\n"
         f"Highest-precedence active rule: {why} -> {ans}.\n"
@@ -624,7 +647,7 @@ def generate_flag_rollout(seed: int, ood: bool = False) -> LogItem:
         "4. Active tier rule for the user's current tier (SET_TIER not cleared).\n"
         "5. Flag default (starts at CONTROL, updated by SET_DEFAULT).\n\n"
         "Log:\n" + "\n".join(lines) + "\n\n"
-        f"Question: At the end of the log, what variant of flag `{target_flag}` is served to user `{target_user}`?\n"
+        f"Question: At the end of the log, what variant of flag `{target_flag}` is served to user `{target_user}`? Be concise.\n"
         "End your response with exactly one line: Final answer: <VARIANT>"
     )
     spec = {"target_flag": target_flag, "target_user": target_user, "ops": op_log, "ood": ood}
