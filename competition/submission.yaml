@@ -148,7 +148,7 @@ partner:
 final_review: false
 trajectories: []
 builds_on: []
-writeup: ""
+writeup: "https://huggingface.co/spaces/Gogo2015/diagtrace-muse-glimmer"
 artifacts:
   - "competition/artifacts/ft-meta/dev_selection.json"
   - "competition/artifacts/ft-meta/test_base.json"
