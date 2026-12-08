@@ -172,11 +172,12 @@ def _adaptive_rotary_pos_emb(original_rope: Callable) -> Callable:
         return original_rope
 
     @functools.wraps(original_rope)
-    def apply_rotary_pos_emb(q, k, cos, sin, position_ids=None, unsqueeze_dim=1):
+    def apply_rotary_pos_emb(q, k, cos, sin, *args, **kwargs):
+        unsqueeze_dim = kwargs.get("unsqueeze_dim", 1)
         tokens = q.shape[0] * (q.shape[2] if unsqueeze_dim == 1 else q.shape[1])
         if tokens < _TRITON_TOKEN_THRESHOLD:
-            return original_rope(q, k, cos, sin, position_ids=position_ids, unsqueeze_dim=unsqueeze_dim)
-        return liger_rotary_pos_emb(q, k, cos, sin, position_ids=position_ids, unsqueeze_dim=unsqueeze_dim)
+            return original_rope(q, k, cos, sin, *args, **kwargs)
+        return liger_rotary_pos_emb(q, k, cos, sin, *args, **kwargs)
 
     setattr(apply_rotary_pos_emb, _PATCHED_MARKER, "rope")
     return apply_rotary_pos_emb
