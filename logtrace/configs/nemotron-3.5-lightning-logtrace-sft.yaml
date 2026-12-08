@@ -1,15 +1,15 @@
 # Stage 1 Halo LoRA SFT for LogTrace on nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 (1x H200)
-# Targets attention (q/k/v/o_proj), Mamba-2 (in_proj), and MoE shared experts (up_proj/down_proj) across all 52 layers.
-# Omits conv1d (refused), out_proj (refused by stock PEFT outside Halo), and routed experts (keeps compact standalone PEFT adapter).
+# Targets attention (q/k/v/o_proj) and Mamba-2 (in_proj) across all 29 sequence-mixing layers.
+# Omits conv1d (refused), out_proj (refused by stock PEFT outside Halo), and EP-wrapped MoE layers (keeps compact standalone PEFT adapter).
 model_name_or_path: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
 model_revision: a9904d24bcc1d289a1950fa9d2b978c47cf903b9
 moe_balancing: none
 use_grouped_gemm: true
 use_peft: true
-lora_r: 32
-lora_alpha: 64
+lora_r: 64
+lora_alpha: 128
 lora_dropout: 0.0
-lora_target_modules: '.*\.(q_proj|k_proj|v_proj|o_proj|in_proj|shared_experts\.(up_proj|down_proj))$'
+lora_target_modules: '.*\.(q_proj|k_proj|v_proj|o_proj|in_proj)$'
 pad_token: <unk>
 assistant_message_template: "<|im_start|>assistant\n"
 conversation_field: messages
