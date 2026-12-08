@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Halo opt-nemotron: 6.80x Faster Nemotron-3.5-Lightning Data Preparation</title>
+  <style>
+    :root {
+      --bg: #0b1116; --card: #121a22; --border: #233140;
+      --text: #e8eef5; --muted: #93a6ba; --accent: #76b900; --accent2: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.6; }
+    .wrap { max-width: 960px; margin: 0 auto; padding: 36px 20px 72px; }
+    .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; background: rgba(118,185,0,0.16); color: #a7e834; font-weight: 600; font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; }
+    h1 { font-size: 32px; margin: 12px 0 8px; line-height: 1.2; }
+    .sub { color: var(--muted); font-size: 16px; margin-bottom: 24px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin: 24px 0; }
+    .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
+    .kpi .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; }
+    .kpi .val { font-size: 30px; font-weight: 700; color: var(--accent); margin-top: 4px; }
+    .kpi .detail { color: var(--muted); font-size: 13px; margin-top: 4px; }
+    section { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-bottom: 20px; }
+    h2 { margin: 0 0 12px; font-size: 20px; color: #f4f8fc; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 14px; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+    pre { background: #080d11; border: 1px solid var(--border); border-radius: 8px; padding: 14px; overflow-x: auto; color: #d8e6f3; }
+    ul { padding-left: 20px; }
+    li { margin-bottom: 8px; }
+    .meta { color: var(--muted); font-size: 14px; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <span class="badge">White Circle Halo Competition &middot; opt-nemotron &middot; data-processing</span>
+    <h1>6.80&times; Faster Nemotron-3.5-Lightning Offline Data Preparation</h1>
+    <p class="sub">Zero-copy Arrow-to-<code>gigatoken</code> bulk encoding, single-pass fused EOS + exact-BFD packing, and lightweight local Parquet fingerprints with bit-for-bit identical <code>input_ids</code> and <code>seq_lengths</code>.</p>
+    <p class="meta">Team lead: <strong>@Gogo2015</strong> &middot; Model: <code>nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16</code> &middot; Reference row: <code>nemotron-3.5-lightning-data-processing-cpu16</code></p>
+
+    <div class="grid">
+      <div class="kpi"><div class="label">Official Gain (3 Repeats)</div><div class="val">6.804&times;</div><div class="detail">+580.41% outside noise</div></div>
+      <div class="kpi"><div class="label">Throughput (16 CPUs)</div><div class="val">31,142.9</div><div class="detail">rows/s vs 4,577.1 base</div></div>
+      <div class="kpi"><div class="label">Launch Wall Time</div><div class="val">16.8 s</div><div class="detail">down from 35.2 s (-18.4 s)</div></div>
+      <div class="kpi"><div class="label">CPU Efficiency</div><div class="val">0.11</div><div class="detail">CPU-s/CPU-s vs 0.73 base</div></div>
+    </div>
+
+    <section>
+      <h2>What We Changed and Why</h2>
+      <p>Profiling Halo's unmodified <code>prepare_dataset.py --mode text --pack_sequences</code> on FineWeb-Edu (100,000 documents, 104.5M tokens, Nemotron-3.5-Lightning BPE) on 16 pinned CPUs exposed four root causes behind the 21.8 s bake (35.2 s launch-to-exit):</p>
+      <ul>
+        <li><strong>Local Parquet cache copy &amp; full-table MD5 hashing</strong> (<code>halo/data/sources/loading.py</code>): <code>load_dataset("parquet")</code> copied the local file into a scratch Arrow cache and <code>Dataset.__init__</code> MD5-hashed the full table. Reading single local <code>.parquet</code> files directly via <code>pyarrow.parquet.read_table</code> and supplying a stat+schema+4 KB-header fingerprint eliminates both passes.</li>
+        <li><strong>Per-row Python dispatch &amp; multiprocessing fork/pickle overhead</strong> (<code>halo/data/pipeline/fast_text_pack.py</code>): Base Halo ran <code>datasets.map</code> across 16 forked workers invoking the tokenizer one row at a time, allocating dead <code>attention_mask</code> columns before packing, and writing intermediate temp Arrow files. We pass non-empty Arrow string columns zero-copy into an Awkward string view (skipping <code>pc.filter</code> when zero rows are null/empty) and bulk-encode in-process through Halo's preinstalled <code>gigatoken</code> Rust encoder after verifying bit-for-bit parity on Halo's <code>_equivalence_probes</code> (falling back automatically to threaded HF <code>encode_batch_fast</code> if unavailable or mismatched).</li>
+        <li><strong>Multi-pass TRL Arrow-struct BFD packing</strong> (<code>halo/data/pipeline/fast_text_pack.py</code>, <code>coordinated_map.py</code>, <code>preparation.py</code>, <code>tokenization.py</code>): A Python bitmask gives O(1) best-fit bin selection while fusing EOS appending and exact 1,000-row <code>bfd</code> / <code>bfd_split</code> boundary packing directly from the flat token buffer into contiguous Arrow <code>RecordBatch</code>es with deterministic lightweight fingerprints.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Official Benchmark Results</h2>
+      <p>Measured with unmodified <code>scripts/benchmarks/reference/compare.py run nemotron-3.5-lightning-data-processing-cpu16 --base d18283633f241412d888c2d9a3c3858698be38bd --repeats 3</code> on 16 pinned CPUs (CPUs 0–15) of an NVIDIA H200 host running <code>public.ecr.aws/whitecircle/halo:hopper-1.3.0</code>.</p>
+      <table>
+        <thead><tr><th>Point</th><th>Base (rows/s)</th><th>Head (rows/s)</th><th>Speedup</th><th>Launch-to-Exit (s)</th><th>Checks</th></tr></thead>
+        <tbody>
+          <tr><td>whole sample (100k rows)</td><td>4,577.1</td><td><strong>31,142.9</strong></td><td><strong>6.804&times; (+580.4%)</strong></td><td>35.2 s &rarr; 16.8 s</td><td>inputs, batch_digests, cold_launches, whole_launch: ALL PASS</td></tr>
+        </tbody>
+      </table>
+      <p>Every repeat emitted identical <code>batch_digests_sha256</code> (<code>1886f67c7816a4b2c59c0b9a4d8ec9d408d0d742ffee60a6d7a32db85728d055</code>) covering both <code>input_ids</code> and <code>seq_lengths</code>. Warm-up clock ratio was <code>1.01</code>, and fresh <code>git archive</code> exports of both HEAD and base reproduced cleanly.</p>
+    </section>
+
+    <section>
+      <h2>How to Reproduce</h2>
+      <pre>python scripts/benchmarks/reference/compare.py measure nemotron-3.5-lightning-data-processing-cpu16</pre>
+      <p>For the full 3-repeat side-by-side comparison:</p>
+      <pre>python scripts/benchmarks/reference/compare.py run nemotron-3.5-lightning-data-processing-cpu16 \
+  --base d18283633f241412d888c2d9a3c3858698be38bd --repeats 3</pre>
+    </section>
+
+    <section>
+      <h2>Third-Party Materials &amp; Limits</h2>
+      <ul>
+        <li><strong>Third-party materials:</strong> Built strictly on White Circle Halo (<code>base_commit d18283633f241412d888c2d9a3c3858698be38bd</code>) and packages preinstalled in <code>halo:hopper-1.3.0</code> (<code>pyarrow</code>, <code>datasets</code>, <code>tokenizers</code>, <code>gigatoken</code>, <code>awkward</code>, <code>numpy</code>). Data: pinned <code>HuggingFaceFW/fineweb-edu</code> sample.</li>
+        <li><strong>Limits:</strong> Accelerates raw-text offline preparation (<code>mode=text</code>) and Arrow BFD packing (<code>bfd</code>, <code>bfd_split</code>); chat-template and VLM preparation keep Halo's existing <code>coordinated_map</code> path. Zero-copy <code>gigatoken</code> encoding requires <code>gigatoken</code> + <code>awkward</code> and exact probe agreement, falling back automatically to threaded HF <code>encode_batch_fast</code> otherwise.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Platforms Used</h2>
+      <ul>
+        <li><strong>Hugging Face Jobs</strong> (<code>cpu-xl</code> for development/unit tests; <code>h200</code> host with 16 pinned CPUs for official 3-repeat benchmark and fresh <code>git archive</code> reproduction) and private HF Storage Buckets for job artifacts.</li>
+        <li><strong>GitHub</strong> for private development and final public submission fork.</li>
+      </ul>
+    </section>
+  </div>
+</body>
+</html>

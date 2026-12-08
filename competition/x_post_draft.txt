@@ -1,0 +1,20 @@
+=== SHORT VERSION (<= 280 chars) ===
+6.80x faster Nemotron-3.5-Lightning offline data prep in Halo (`opt-nemotron`): 4,577 -> 31,143 rows/s (+580%) on 16 pinned CPUs with bit-for-bit identical input_ids & seq_lengths. Zero-copy Arrow->gigatoken + fused O(1)-bitmask BFD packing.
+
+Writeup: <SPACE_URL_AFTER_PUBLISH>
+
+=== DETAILED VERSION ===
+Just wrapped `opt-nemotron` for the White Circle Halo Competition: **6.804x (+580.4%) faster** end-to-end offline data preparation for `nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` on FineWeb-Edu (100k docs, 16 pinned CPUs, H200 host):
+
+- Throughput: **4,577.1 -> 31,142.9 rows/s** (3 interleaved repeats, all checks passed)
+- Launch-to-exit: **35.2s -> 16.8s** (-18.4s real wall time saved)
+- CPU utilization: **0.73 -> 0.11** CPU-s per pinned CPU-s
+- Bit-for-bit identical `input_ids` and `seq_lengths` (`batch_digests_sha256` exact match)
+
+What changed (zero reference-kit edits, 141/141 CPU tests + ruff passing):
+1. Direct PyArrow Parquet load + lightweight stat/header fingerprint (skips disk cache copy & full-table MD5)
+2. Zero-copy Arrow string -> Awkward view -> verified in-process `gigatoken` bulk encode (auto-fallback to threaded HF `encode_batch_fast`)
+3. Single-pass fused EOS-append + O(1)-bitmask exact TRL BFD packing per 1,000-row batch
+
+Writeup: <SPACE_URL_AFTER_PUBLISH>
+Code: https://github.com/Gogo2015/halo/tree/opt-nemotron
