@@ -199,6 +199,24 @@ def export_all_splits(out_dir: Path, *, gsm8k_replay: int = 320, arc_replay: int
         "disjoint_verified": True,
     }
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
+    # Export fixed GSM8K (120) and ARC-Challenge (160) test slices as plain JSON for stdlib-only vLLM containers.
+    from datasets import load_dataset  # noqa: PLC0415
+
+    gsm_ds = load_dataset("openai/gsm8k", "main", split="test")
+    gsm_rows = [{"question": gsm_ds[(i * len(gsm_ds)) // 120]["question"], "answer": gsm_ds[(i * len(gsm_ds)) // 120]["answer"]} for i in range(120)]
+    (out_dir / "regress_gsm8k_120.json").write_text(json.dumps(gsm_rows, indent=2), encoding="utf-8")
+
+    arc_ds = load_dataset("allenai/ai2_arc", "ARC-Challenge", split="test")
+    arc_rows = [
+        {
+            "question": arc_ds[(i * len(arc_ds)) // 160]["question"],
+            "choices": arc_ds[(i * len(arc_ds)) // 160]["choices"],
+            "answerKey": arc_ds[(i * len(arc_ds)) // 160]["answerKey"],
+        }
+        for i in range(160)
+    ]
+    (out_dir / "regress_arc_160.json").write_text(json.dumps(arc_rows, indent=2), encoding="utf-8")
     return manifest
 
 

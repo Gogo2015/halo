@@ -51,10 +51,13 @@ def _extract_arc_label(text: str, valid_labels: list[str]) -> str | None:
 
 
 def _eval_gsm8k(args: argparse.Namespace) -> dict:
-    from datasets import load_dataset  # noqa: PLC0415
+    if args.gsm8k_json and args.gsm8k_json.is_file():
+        rows = json.loads(args.gsm8k_json.read_text(encoding="utf-8"))[: args.gsm8k_n]
+    else:
+        from datasets import load_dataset  # noqa: PLC0415
 
-    ds = load_dataset("openai/gsm8k", "main", split="test")
-    rows = [ds[(i * len(ds)) // args.gsm8k_n] for i in range(args.gsm8k_n)]
+        ds = load_dataset("openai/gsm8k", "main", split="test")
+        rows = [ds[(i * len(ds)) // args.gsm8k_n] for i in range(args.gsm8k_n)]
 
     def ask(pair: tuple[int, dict]) -> bool:
         idx, row = pair
@@ -81,10 +84,13 @@ def _eval_gsm8k(args: argparse.Namespace) -> dict:
 
 
 def _eval_arc(args: argparse.Namespace) -> dict:
-    from datasets import load_dataset  # noqa: PLC0415
+    if args.arc_json and args.arc_json.is_file():
+        rows = json.loads(args.arc_json.read_text(encoding="utf-8"))[: args.arc_n]
+    else:
+        from datasets import load_dataset  # noqa: PLC0415
 
-    ds = load_dataset("allenai/ai2_arc", "ARC-Challenge", split="test")
-    rows = [ds[(i * len(ds)) // args.arc_n] for i in range(args.arc_n)]
+        ds = load_dataset("allenai/ai2_arc", "ARC-Challenge", split="test")
+        rows = [ds[(i * len(ds)) // args.arc_n] for i in range(args.arc_n)]
 
     def ask(pair: tuple[int, dict]) -> bool:
         idx, row = pair
@@ -118,6 +124,8 @@ def main() -> None:
     parser.add_argument("--served-model", default="served")
     parser.add_argument("--gsm8k-n", type=int, default=120)
     parser.add_argument("--arc-n", type=int, default=160)
+    parser.add_argument("--gsm8k-json", type=Path, default=None)
+    parser.add_argument("--arc-json", type=Path, default=None)
     parser.add_argument("--concurrency", type=int, default=24)
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args()
