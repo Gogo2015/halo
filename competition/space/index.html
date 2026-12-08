@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2.50x faster batch-8 Qwen3-4B offline GRPO on H200 (1.69x geomean)</title>
+<style>
+  :root { --ink: #191919; --muted: #666666; --rule: #e7e7e7; --accent: #d95b1e; --wash: #f6f7f9; }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: var(--ink); background: #ffffff; line-height: 1.55;
+         font: 17px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 800px; margin: 0 auto; padding: 48px 20px 80px; }
+  h1 { font-size: 34px; line-height: 1.15; margin: 0 0 12px; letter-spacing: -0.01em; }
+  h2 { font-size: 23px; margin: 44px 0 10px; padding-top: 20px; border-top: 1px solid var(--rule); }
+  h3 { font-size: 18px; margin: 24px 0 6px; }
+  p, ul, ol { margin: 0 0 14px; }
+  li { margin-bottom: 6px; }
+  a { color: var(--accent); }
+  .lead { font-size: 20px; color: #333333; }
+  .meta { color: var(--muted); font-size: 15px; margin-bottom: 28px; }
+  .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 24px 0 8px; }
+  .tile { background: var(--wash); border-radius: 8px; padding: 14px 16px; }
+  .tile b { display: block; font-size: 28px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .tile span { color: var(--muted); font-size: 14px; }
+  .wide { overflow-x: auto; margin: 0 0 14px; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 7px 10px 7px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  tr.ours td { font-weight: 600; }
+  code, pre { font: 14px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; }
+  code { background: var(--wash); padding: 1px 4px; border-radius: 4px; }
+  pre { background: var(--wash); padding: 14px 16px; border-radius: 8px; overflow-x: auto; margin: 0 0 14px; }
+  pre code { background: none; padding: 0; }
+  figure { margin: 22px 0; }
+  figcaption, .note { color: var(--muted); font-size: 14px; }
+  @media (max-width: 640px) { .tiles { grid-template-columns: 1fr; } h1 { font-size: 28px; } }
+</style>
+</head>
+<body>
+<main>
+
+<h1>1.69x faster Qwen3-4B offline GRPO on H200 (2.50x at batch 8)</h1>
+<p class="meta">White Circle Halo Competition, track <code>opt-hf</code> (category: <code>other</code>).
+Team lead: @Gogo2015. Model: <code>Qwen/Qwen3-4B-Instruct-2507</code>. Reference row:
+<code>qwen3-4b-offline-grpo-1gpu</code>. Base commit: <code>d18283633f24</code>.</p>
+
+<p class="lead">Profiling Halo's <code>qwen3-4b-offline-grpo-1gpu</code> reference row on an NVIDIA H200 revealed
+four distinct bottlenecks across attention selection, 2D padding waste, small-batch Liger kernel dispatch, and
+the BF16 AdamW optimizer. Fixing all four in 14 files speeds up batch 8 by 2.501x (11.3 to 28.2 samples/s/GPU)
+and batch 1 by 1.136x (4.43 to 5.04 samples/s/GPU) for a 1.686x (+68.6%) geometric-mean gain, while passing
+every equivalence and loss check on all three interleaved repeats.</p>
+
+<div class="tiles">
+  <div class="tile"><b>7.07 to 11.9</b><span>samples/s/GPU geomean (1.686x, +68.6%)</span></div>
+  <div class="tile"><b>11.3 to 28.2</b><span>samples/s/GPU at seq 6k, batch 8 (2.501x)</span></div>
+  <div class="tile"><b>4.43 to 5.04</b><span>samples/s/GPU at seq 6k, batch 1 (1.136x)</span></div>
+</div>
+<p class="note">Official 3-repeat <code>compare.py run</code> on 1x NVIDIA H200 (<code>hopper-1.3.0</code>, CUDA 13.0,
+PyTorch 2.11.0+cu130, Transformers 5.24.1). One discarded warm-up launch + 3 interleaved repeats per side per
+point, seed 42, 100 steps. Peak allocated memory: 31.5/31.5 GiB (batch 1) and 31.6/31.5 GiB (batch 8).</p>
+
+<h2>What I did and why</h2>
+<p>Unmodified Halo 1.3.0 runs <code>qwen3-4b-offline-grpo-1gpu</code> at 11.28 samples/s at batch 8 and 4.43
+samples/s at batch 1 on an H200 — slower than expected for a 4B dense model with 328-token median completions
+on a 989 TFLOPS / 4.8 TB/s GPU. Isolating forward, backward, and optimizer time exposed four separate causes:</p>
+<ol>
+  <li><b>Hopper offline GRPO silently fell back to Ampere SDPA.</b> Halo disables cuDNN SDPA on Hopper because of
+  <code>pytorch/pytorch#196678</code>. When an offline GRPO config leaves <code>attn_implementation</code> unset,
+  Halo defaults to <code>"sdpa"</code>, which routes 2D-padded causal batches to PyTorch's Ampere <code>sm_80</code>
+  memory-efficient kernel instead of FlashAttention-3.</li>
+  <li><b>2D right-padding computed over dead tokens through all 36 layers and <code>lm_head</code>.</b> Offline
+  GRPO groups variable-length completions into a rectangular <code>(B, S)</code> batch padded to the longest
+  completion. Even after switching to FlashAttention-3, every linear projection, MLP, norm, and vocabulary head
+  still processed every pad position.</li>
+  <li><b>Liger Triton dispatch hurt CPU-bound batch 1 while helping batch 8.</b> Microbenchmarking isolated why a
+  naive Liger registration slowed batch 1 by ~47 ms/step: on small batches (under ~1,024 tokens), Python Triton
+  wrapper overhead in fused RoPE and SwiGLU exceeds the kernel bandwidth savings, whereas at batch 8
+  (~4,000+ active tokens) fused Triton wins cleanly.</li>
+  <li><b><code>AdamWBF16</code> excluded Hopper from multi-tensor fusion and allocated pinned memory every step.</b>
+  Halo's multi-tensor fused Triton optimizer was gated to Blackwell <code>(10, 0)</code> and <code>(10, 3)</code>,
+  so Hopper launched 398 separate Triton kernels per optimizer step. Enabling Hopper <code>(9, 0)</code> dropped
+  launches to 2 per step, and reusing double-buffered pinned host/device pointer tables eliminated per-step
+  <code>cudaHostAlloc</code>/<code>cudaHostFree</code> stalls (~15.5 ms/step, near H200's 4.8 TB/s roofline).</li>
+</ol>
+
+<h2>Method</h2>
+<p>Each fix was implemented cleanly in Halo's existing modules with zero changes to reference-benchmark files,
+configs, or <code>.github/sensitive-paths</code>:</p>
+<div class="wide">
+<table>
+  <thead><tr><th>Mechanism</th><th>Files touched</th><th>What it does</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>Hopper FA3 default</td>
+      <td><code>scripts/training/grpo/offline.py</code>, <code>halo/models/attention/selection.py</code></td>
+      <td>Adds <code>is_flash_build_available()</code> and <code>_hopper_padded_flash_attn_default()</code> so unpinned Hopper text offline GRPO selects <code>flash_attention_3</code> when available.</td>
+    </tr>
+    <tr>
+      <td>Transparent padded unpadding</td>
+      <td><code>halo/models/attention/padded_unpad.py</code>, <code>halo/model_loading/model_preparation.py</code></td>
+      <td>Wraps FlashAttention CausalLM forwards when a 2D batch actually contains pad tokens: builds pure-device <code>cu_seqlens</code> via <code>F.pad(seqlens.cumsum(0), (1, 0))</code>, preserves exact RoPE column positions (<code>indices % seq_len</code>), runs the backbone and <code>lm_head</code> only on real tokens, and scatters logits back to <code>(B, S, V)</code> via a custom <code>_ScatterLogits</code> autograd function.</td>
+    </tr>
+    <tr>
+      <td>Adaptive Qwen3 Liger dispatch</td>
+      <td><code>halo/model_loading/liger/family_specs.py</code>, <code>halo/model_loading/liger/fused_modules.py</code></td>
+      <td>Registers a delegating <code>LigerFamilySpec</code> for dense <code>qwen3</code> and routes fused GLU/RoPE Triton kernels only when token count &ge; 1,024, keeping native ATen on small launch-bound batches.</td>
+    </tr>
+    <tr>
+      <td>Hopper fused <code>AdamWBF16</code></td>
+      <td><code>halo/optimizers/adamw_bf16.py</code></td>
+      <td>Adds <code>(9, 0)</code> to <code>_MULTI_TENSOR_LAUNCH_CAPABILITIES</code> and stages multi-tensor launch tables through reusable double-buffered pinned host/device buffers.</td>
+    </tr>
+  </tbody>
+</table>
+</div>
+<p>I also tested <code>torch.compile</code> on <code>Qwen3DecoderLayer</code> under non-reentrant gradient
+checkpointing for batch 1. It measured 204.5 ms/step vs 185.1 ms/step eager plus 29.6 s warmup due to
+checkpoint Dynamo guard overhead, so I discarded it.</p>
+
+<h2>Results</h2>
+<figure>
+<svg viewBox="0 0 760 270" width="100%" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Throughput comparison chart">
+  <rect x="0" y="0" width="760" height="270" rx="8" fill="#f6f7f9"/>
+  <text x="24" y="34" font-family="system-ui,sans-serif" font-size="15" font-weight="700" fill="#191919">qwen3-4b-offline-grpo-1gpu on 1x H200 (samples/s/GPU, median of 3 repeats)</text>
+  <!-- Legend -->
+  <rect x="520" y="21" width="14" height="14" rx="3" fill="#8f959e"/>
+  <text x="540" y="33" font-family="system-ui,sans-serif" font-size="13" fill="#444">Base (d1828363)</text>
+  <rect x="655" y="21" width="14" height="14" rx="3" fill="#d95b1e"/>
+  <text x="675" y="33" font-family="system-ui,sans-serif" font-size="13" fill="#191919" font-weight="600">Head</text>
+
+  <!-- Row 1: Geomean -->
+  <text x="24" y="80" font-family="system-ui,sans-serif" font-size="14" font-weight="700" fill="#191919">Geomean (headline)</text>
+  <rect x="195" y="61" width="115" height="20" rx="4" fill="#8f959e"/>
+  <text x="318" y="76" font-family="ui-monospace,monospace" font-size="13" fill="#555">7.07</text>
+  <rect x="195" y="86" width="194" height="20" rx="4" fill="#d95b1e"/>
+  <text x="397" y="101" font-family="ui-monospace,monospace" font-size="13" font-weight="700" fill="#191919">11.9  (1.686x, +68.6%)</text>
+
+  <!-- Row 2: Batch 1 -->
+  <text x="24" y="152" font-family="system-ui,sans-serif" font-size="14" fill="#191919">seq 6k, batch 1</text>
+  <rect x="195" y="133" width="72" height="20" rx="4" fill="#8f959e"/>
+  <text x="275" y="148" font-family="ui-monospace,monospace" font-size="13" fill="#555">4.43</text>
+  <rect x="195" y="158" width="82" height="20" rx="4" fill="#d95b1e"/>
+  <text x="285" y="173" font-family="ui-monospace,monospace" font-size="13" font-weight="700" fill="#191919">5.04  (1.136x, +13.6%)</text>
+
+  <!-- Row 3: Batch 8 -->
+  <text x="24" y="224" font-family="system-ui,sans-serif" font-size="14" fill="#191919">seq 6k, batch 8</text>
+  <rect x="195" y="205" width="184" height="20" rx="4" fill="#8f959e"/>
+  <text x="387" y="220" font-family="ui-monospace,monospace" font-size="13" fill="#555">11.3</text>
+  <rect x="195" y="230" width="460" height="20" rx="4" fill="#d95b1e"/>
+  <text x="663" y="245" font-family="ui-monospace,monospace" font-size="13" font-weight="700" fill="#191919">28.2 (2.501x)</text>
+</svg>
+<figcaption>All 3 interleaved repeats per side per point passed finite_loss, batch_digests, step1_loss, and loss_mean.</figcaption>
+</figure>
+
+<div class="wide">
+<table>
+  <thead>
+    <tr>
+      <th>Point</th>
+      <th>Base median (3 repeats)</th>
+      <th>Head median (3 repeats)</th>
+      <th>Speedup</th>
+      <th>Peak GiB (B / H)</th>
+      <th>Step-1 grad norm (B / H)</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>seq 6k, batch 1</code></td>
+      <td>4.43 (4.69, 4.43, 4.43)</td>
+      <td>5.04 (4.91, 5.08, 5.04)</td>
+      <td><b>1.136x</b> (+13.6%)</td>
+      <td>31.5 / 31.5</td>
+      <td>3.3 / 3.3</td>
+    </tr>
+    <tr>
+      <td><code>seq 6k, batch 8</code></td>
+      <td>11.3 (11.25, 11.28, 11.28)</td>
+      <td>28.2 (28.23, 28.20, 27.88)</td>
+      <td><b>2.501x</b> (+150.1%)</td>
+      <td>31.6 / 31.5</td>
+      <td>1.4 / 1.4</td>
+    </tr>
+    <tr class="ours">
+      <td>Geometric mean</td>
+      <td>7.07 samples/s/GPU</td>
+      <td>11.9 samples/s/GPU</td>
+      <td><b>1.686x</b> (+68.6%)</td>
+      <td>398/398 params stepped</td>
+      <td>All checks PASS</td>
+    </tr>
+  </tbody>
+</table>
+</div>
+<p>Equivalence and unit tests also passed in the same H200 container: <code>ruff</code> clean, 15 targeted CPU test
+suites including new unit tests in <code>tests/cpu/models/test_padded_unpad.py</code> and
+<code>tests/cpu/optimizers/test_adamw_bf16_fused_launch.py</code>, Qwen3 GPU equivalence in both
+<code>small_native</code> and <code>large_triton</code> regimes, and <code>tests/gpu/optimizers/test_adamw_bf16.py</code>.</p>
+
+<h2>How to reproduce</h2>
+<p>Run inside Halo's Hopper image (<code>public.ecr.aws/whitecircle/halo:hopper-1.3.0</code>) on 1x H200 from the
+root of the checkout on branch <code>opt-hf</code>:</p>
+<pre><code># Single-point verification command (run.command in submission.yaml, ~3 min cold / 72 s warm on HEAD)
+python scripts/benchmarks/reference/compare.py measure qwen3-4b-offline-grpo-1gpu --point 6144x8
+
+# Full 3-repeat official comparison against base_commit (~22 min)
+python scripts/benchmarks/reference/compare.py run qwen3-4b-offline-grpo-1gpu \
+  --base d18283633f241412d888c2d9a3c3858698be38bd
+python scripts/benchmarks/reference/compare.py report &lt;root&gt;/results/qwen3-4b-offline-grpo-1gpu</code></pre>
+<p>Fresh <code>git archive</code> verification of <code>compare.py measure</code> produced <code>11.276</code>
+(base, 114.0 s) vs <code>28.176</code> samples/s/GPU (head, 72.2 s, <code>2.499x</code>) with identical
+<code>batch_digests_sha256</code> (<code>fab2924e23968c95be6488bd3aa6d63fdd26086403f6729e425cd1f3fbaeec0a</code>).</p>
+
+<h2>Third-party materials &amp; limits</h2>
+<ul>
+  <li><b>Builds on:</b> Halo 1.3.0 (<code>d18283633f24</code>) and libraries shipped in the public Halo image
+  (PyTorch, Transformers, FlashAttention-3, Liger-Kernel, Triton). Model weights:
+  <code>Qwen/Qwen3-4B-Instruct-2507</code>. Reference rollout source: <code>openbmb/UltraFeedback</code>.</li>
+  <li><b>Limits:</b> Measured on 1x H200 (Hopper <code>sm_90</code>) on <code>qwen3-4b-offline-grpo-1gpu</code>
+  only. Blackwell GPUs (B200/B300) already default to FlashAttention-4 and fused <code>AdamWBF16</code>. Padded
+  unpadding only triggers on 2D-padded CausalLM batches under FlashAttention and does not change packed 1D SFT.</li>
+</ul>
+
+<h2>Platforms used</h2>
+<p>All profiling, GPU test verification, and official 3-repeat H200 reference benchmark runs executed on
+<b>Hugging Face Jobs</b> (1x NVIDIA H200, image <code>public.ecr.aws/whitecircle/halo:hopper-1.3.0</code>),
+with intermediate bundles and benchmark artifacts stored in a private Hugging Face Bucket. No external partner
+platform was used (<code>partner_tracks: []</code>).</p>
+
+</main>
+</body>
+</html>

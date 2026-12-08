@@ -1,0 +1,10 @@
+I sped up Halo's Qwen3-4B offline GRPO reference benchmark on H200 by 1.69x overall (2.50x at batch 8, 1.14x at batch 1) across 3 interleaved repeats with all equivalence and loss checks passing.
+
+Four small changes in Halo's HF model and optimizer paths:
+- Auto-select FlashAttention-3 instead of falling back to Ampere SDPA on Hopper offline GRPO
+- Transparently unpad 2D-padded CausalLM batches inside the backbone and lm_head
+- Add a dense Qwen3 Liger spec with a 1,024-token threshold so small batches stay on native ATen
+- Enable Hopper (sm_90) in AdamWBF16 multi-tensor launch with reusable pinned pointer staging (398 -> 2 launches/step)
+
+Writeup: https://huggingface.co/spaces/Gogo2015/halo-opt-hf
+Code: https://github.com/Gogo2015/halo/tree/opt-hf
