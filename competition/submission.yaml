@@ -130,7 +130,7 @@ finetune:
   generated_with: []
   eval_command: "python diagtrace/run_eval.py --model meta-models/Muse-Glimmer-30B --adapter Gogo2015/muse-glimmer-30b-diagtrace-lora --set eval_test --backend hf --batch-size 8 --seeds 0,1,2 --reasoning-effort low --max-new-tokens 2048 --out /tmp/diagtrace_eval_test.json"
   eval_data: "https://huggingface.co/datasets/Gogo2015/diagtrace-muse-glimmer-data"
-  post: ""
+  post: "https://x.com/gauravmitra_/status/2130432867188768898"
 
 # ------------------------------------------------------------------------------------------------------------
 # 6. Best-use tracks                                                               (anything in partner_tracks)
@@ -145,7 +145,7 @@ partner:
 # 7. Which submission is judged, and the rest                                                   (every track)
 # ------------------------------------------------------------------------------------------------------------
 
-final_review: false
+final_review: true
 trajectories: []
 builds_on: []
 writeup: "https://huggingface.co/spaces/Gogo2015/diagtrace-muse-glimmer"
