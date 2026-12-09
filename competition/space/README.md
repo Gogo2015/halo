@@ -2,7 +2,7 @@
 title: Halo opt-nemotron — 6.80x CPU Data Preparation
 emoji: ⚡
 colorFrom: green
-colorTo: slate
+colorTo: gray
 sdk: static
 pinned: false
 short_description: 6.80x faster Nemotron-3.5-Lightning data prep on 16 CPUs

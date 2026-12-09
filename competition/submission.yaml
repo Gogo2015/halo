@@ -71,7 +71,7 @@ optimization:
   dataset: "HuggingFaceFW/fineweb-edu"
   subset: "sample/10BT/000_00000.parquet"
   dataset_reason: ""
-  post: ""
+  post: "https://x.com/gauravmitra_/status/2130511162894602428"
 
 # ------------------------------------------------------------------------------------------------------------
 # 5. Post-training tracks                                                                         (ft-* only)
@@ -101,10 +101,11 @@ partner:
 # 7. Which submission is judged, and the rest                                                   (every track)
 # ------------------------------------------------------------------------------------------------------------
 
-final_review: false
-trajectories: []
+final_review: true
+trajectories:
+  - "https://huggingface.co/datasets/Gogo2015/halo-3track-trajectories"
 builds_on: []
-writeup: ""
+writeup: "https://huggingface.co/spaces/Gogo2015/halo-opt-nemotron-dataprep"
 artifacts:
   - "competition/artifacts/opt-nemotron/result.json"
   - "competition/artifacts/opt-nemotron/report.txt"
