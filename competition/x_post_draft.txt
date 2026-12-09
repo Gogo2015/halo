@@ -1,0 +1,20 @@
+=== SHORT VERSION (<= 280 chars) ===
+Post-trained Nemotron-3.5-Lightning-30B-A3B with Halo SFT + Offline GRPO + weight-space LoRA souping on LogTrace (`ft-nemotron`): 46.3% -> 95.9% (+49.6pp) on 3-seed test, 27.3% -> 87.3% (+60pp) OOD, 18x fewer tokens, +5pp GSM8K & +1.9pp ARC.
+
+Writeup: <SPACE_URL_AFTER_PUBLISH>
+
+=== DETAILED VERSION ===
+Just finished `ft-nemotron` for the White Circle Halo Competition: **LogTrace** — zero-teacher stateful distributed-log auditing on `nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` using Halo LoRA SFT + Stage 2 Halo Offline GRPO (DAPO) + weight-space LoRA souping (`0.30 * SFT + 0.70 * GRPO`):
+
+- **3-seed `eval_test` (`400 x 3 = 1,200`)**: `46.33% -> 95.92%` (**`+49.59 pp`**, sd `0.63%`)
+- **Unseen OOD (2.2x longer syslog/prose logs never seen in training)**: `27.33% -> 87.33%` (**`+60.00 pp`**; `kv_tx` OOD `0.0% -> 76.0%`)
+- **Fresh unseen `fresh_999` (`200` items)**: `50.00% -> 97.00%` (**`+47.00 pp`**, `100%` ID, `87.5%` OOD)
+- **Completion efficiency**: `3,658.3 -> 203.6` avg tokens (**`18.0x` fewer**)
+- **Zero general regression** (both UP!): GSM8K `82.50% -> 87.50%` (`+5.00 pp`), ARC-Challenge `88.75% -> 90.62%` (`+1.87 pp`)
+
+Key takeaway: Stage 1 SFT hit `95.0%` on LogTrace but regressed GSM8K (`-6.7 pp`). Stage 2 on-policy Halo Offline GRPO alone drifted in verbosity, but weight-space souping Stage 1 + Stage 2 (`soup30`) dominated both parents on LogTrace, OOD, AND GSM8K.
+
+Writeup: <SPACE_URL_AFTER_PUBLISH>
+Model: https://huggingface.co/Gogo2015/nemotron-3.5-lightning-logtrace-lora
+Dataset: https://huggingface.co/datasets/Gogo2015/logtrace-nemotron-data
+Code: https://github.com/Gogo2015/halo/tree/ft-nemotron

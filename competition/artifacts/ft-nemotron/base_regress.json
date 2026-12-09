@@ -1,0 +1,12 @@
+{
+  "served_model": "base",
+  "gsm8k": {
+    "n": 120,
+    "accuracy": 0.825
+  },
+  "arc_challenge": {
+    "n": 160,
+    "accuracy": 0.8875
+  },
+  "elapsed_s": 60.3
+}

@@ -1,0 +1,56 @@
+{
+  "model": "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
+  "adapter": "Gogo2015/nemotron-3.5-lightning-logtrace-lora",
+  "set": "eval_fast",
+  "backend": "hf",
+  "greedy": false,
+  "elapsed_s": 119.6,
+  "n_items": 48,
+  "n_seeds": 1,
+  "overall_acc": {
+    "mean": 0.9583,
+    "sd": 0.0
+  },
+  "id_acc": {
+    "mean": 1.0,
+    "sd": 0.0
+  },
+  "ood_acc": {
+    "mean": 0.8333,
+    "sd": 0.0
+  },
+  "format_rate": {
+    "mean": 1.0,
+    "sd": 0.0
+  },
+  "avg_completion_tokens": 203.5,
+  "by_family_mean": {
+    "kv_tx": 1.0,
+    "rbac_audit": 1.0,
+    "incident_rca": 0.8333,
+    "flag_rollout": 1.0
+  },
+  "per_seed": [
+    {
+      "n": 48,
+      "overall_acc": 0.9583,
+      "id_acc": 1.0,
+      "ood_acc": 0.8333,
+      "format_rate": 1.0,
+      "avg_completion_tokens": 203.5,
+      "by_family": {
+        "kv_tx": 1.0,
+        "rbac_audit": 1.0,
+        "incident_rca": 0.8333,
+        "flag_rollout": 1.0
+      },
+      "by_family_ood": {
+        "kv_tx": 1.0,
+        "rbac_audit": 1.0,
+        "incident_rca": 0.3333,
+        "flag_rollout": 1.0
+      },
+      "seed": 0
+    }
+  ]
+}

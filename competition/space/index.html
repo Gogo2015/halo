@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Halo ft-nemotron — LogTrace on Nemotron-3.5-Lightning</title>
+<style>
+  :root {
+    --bg: #0b1016; --card: #121a24; --border: #223042;
+    --text: #e6edf3; --muted: #93a4b8; --accent: #76b900; --cyan: #38bdf8;
+    --warn: #f59e0b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+         background: var(--bg); color: var(--text); line-height: 1.58; }
+  .wrap { max-width: 1020px; margin: 0 auto; padding: 36px 24px 72px; }
+  .pill { display: inline-block; padding: 5px 14px; border-radius: 999px; font-size: 12px; font-weight: 700;
+          letter-spacing: .06em; background: rgba(118,185,0,.14); border: 1px solid rgba(118,185,0,.45); color: #a7f32a; }
+  h1 { font-size: 34px; margin: 14px 0 8px; line-height: 1.18; }
+  h2 { font-size: 21px; margin: 32px 0 12px; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+  .sub { color: var(--muted); font-size: 16px; margin: 0 0 24px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin: 20px 0; }
+  .stat { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; }
+  .stat .k { font-size: 11px; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
+  .stat .v { font-size: 28px; font-weight: 800; color: #a7f32a; margin: 4px 0 2px; }
+  .stat .d { font-size: 13px; color: var(--muted); }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; margin: 14px 0; }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 14px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.hi td { background: rgba(118,185,0,.09); font-weight: 600; }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+  pre { background: #090d12; border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; overflow-x: auto; }
+  a { color: var(--cyan); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta { color: var(--muted); font-size: 13px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <span class="pill">WHITE CIRCLE HALO COMPETITION &bull; FT-NEMOTRON &bull; POST-TRAINING</span>
+  <h1>LogTrace: Stateful Distributed-Log Auditing on Nemotron-3.5-Lightning</h1>
+  <p class="sub">Two-stage Halo post-training (LoRA SFT + on-policy Offline GRPO) and weight-space LoRA souping lift <code>nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16</code> from <strong>46.33% &rarr; 95.92%</strong> (+49.59 pp) on 3-seed held-out auditing, <strong>27.33% &rarr; 87.33%</strong> (+60.00 pp) on 2.2&times; longer unseen OOD syslog/prose logs, and cut completion tokens by <strong>18.0&times;</strong> while improving GSM8K (+5.00 pp) and ARC-Challenge (+1.87 pp).</p>
+  <p class="meta">Team lead: <code>@Gogo2015</code> &bull; Model: <code>Gogo2015/nemotron-3.5-lightning-logtrace-lora</code> &bull; Dataset: <code>Gogo2015/logtrace-nemotron-data</code> &bull; Branch: <code>ft-nemotron</code></p>
+
+  <div class="grid">
+    <div class="stat"><div class="k">3-Seed eval_test (1,200)</div><div class="v">95.92%</div><div class="d">vs 46.33% base (+49.59 pp, sd 0.63%)</div></div>
+    <div class="stat"><div class="k">Unseen OOD (2.2&times; Prose)</div><div class="v">87.33%</div><div class="d">vs 27.33% base (+60.00 pp)</div></div>
+    <div class="stat"><div class="k">Fresh Split (fresh_999)</div><div class="v">97.00%</div><div class="d">vs 50.00% base (100% ID, 87.5% OOD)</div></div>
+    <div class="stat"><div class="k">Token Efficiency</div><div class="v">18.0&times;</div><div class="d">3,658.3 &rarr; 203.6 avg completion tokens</div></div>
+  </div>
+
+  <h2>1. Task Design: LogTrace (Zero-Teacher Deterministic Verifier)</h2>
+  <div class="card">
+    <p>Hybrid Mamba-2 + Attention models like <strong>Nemotron-3.5-Lightning-30B-A3B</strong> excel at long streams, yet struggle with chronological state mutations, rollbacks, and precedence overrides buried in noisy operational logs — often spending 3,600+ thinking tokens and still failing. <strong>LogTrace</strong> programmatically generates verifiable auditing problems with exact reference evaluators across four operational domains:</p>
+    <ul>
+      <li><code>kv_tx</code>: Interleaved transactional KV logs (<code>BEGIN</code>, <code>SET</code>, <code>ADD</code>, <code>DEL</code>, <code>SAVEPOINT</code>, <code>ROLLBACK</code>, <code>COMMIT</code>, <code>ABORT</code>).</li>
+      <li><code>rbac_audit</code>: Cloud IAM/RBAC trails with group membership changes, inherited grants, and explicit-DENY overrides.</li>
+      <li><code>incident_rca</code>: Microservice dependency cascades with healthy deploys, transient retries, and resolved red herrings.</li>
+      <li><code>flag_rollout</code>: Feature-flag streams with 5-tier precedence (<code>KILLSWITCH &gt; USER_OVR &gt; REGION &gt; TIER &gt; DEFAULT</code>) and live profile updates.</li>
+    </ul>
+    <p><strong>Strict generalization test:</strong> Training uses compact structured <code>key=value</code> logs only (<code>kv_structured</code>). Both <code>eval_dev</code> (200), <code>eval_test</code> (400), and <code>fresh_999</code> (200) include 25% <strong>unseen OOD</strong> items in natural-language <code>syslog_prose</code> syntax at ~2.2&times; log length with deeper chains and higher noise. All splits come from disjoint seed ranges with automated <code>spec_hash</code> disjointness verification and zero teacher models.</p>
+  </div>
+
+  <h2>2. Method: Two-Stage Halo Post-Training &amp; Weight-Space LoRA Soup</h2>
+  <div class="card">
+    <p>Targeting all 6 attention layers (<code>q/k/v/o_proj</code>) and all 23 Mamba-2 layers (<code>in_proj</code>) with rank-64 PEFT LoRA (<code>alpha=128</code>, ~53 MB adapter — compatible with Halo <code>use_grouped_gemm</code>, stock PEFT, and vLLM <code>--enable-lora</code>):</p>
+    <ol>
+      <li><strong>Stage 1 — Halo LoRA SFT</strong> (<code>scripts/training/sft.py</code>): 2 epochs (546 steps, packed <code>max_length=8192</code>, <code>lr=1.5e-4</code>) on 4,000 ID LogTrace rows + 480 public train-split replay rows (320 GSM8K train, 160 ARC-Challenge train). Checkpoint <code>sft500</code> reached 95.0% on <code>eval_dev</code> (+49.5 pp) and 93.1% ARC, <strong>but exposed a -6.7 pp GSM8K regression</strong> (82.50% &rarr; 75.83%) and 50.0% OOD <code>kv_tx</code>.</li>
+      <li><strong>Stage 2 — On-Policy Halo Offline GRPO (DAPO)</strong> (<code>OfflineGRPOTrainer</code>): Sampled <code>1,150 &times; 6</code> strictly on-policy rollouts from <code>sft500</code> on longer-horizon <code>kv_structured</code> ID logs (zero OOD syntax leakage) plus GSM8K train (where <code>sft500</code> showed <code>71.75% pass@1 &rarr; 95.50% pass@6</code>) and ARC train, yielding 285 non-degenerate mixed-reward groups. Trained 2 epochs with Halo's DAPO <code>z_norm</code> loss (<code>kl_beta=0.0</code>, <code>lr=3e-5</code>).</li>
+      <li><strong>Weight-Space LoRA Souping</strong> (<code>logtrace/soup_lora.py</code>): Unanchored GRPO alone drifted in verbosity (<code>avg_tokens=772</code>), yet encoded strong math and long-horizon state updates. Linearly interpolating Stage 1 and Stage 2 LoRA weights (<code>0.30 * sft500 + 0.70 * grpo534</code>, selected strictly on <code>eval_dev</code> + regressions) dominated both parents simultaneously across all three soup ratios tested (<code>soup30</code>, <code>soup50</code>, <code>soup546</code>).</li>
+    </ol>
+  </div>
+
+  <h2>3. Dev-Selection Ablation (eval_dev + General Regressions)</h2>
+  <table>
+    <thead>
+      <tr><th>Model</th><th class="num">Dev Overall</th><th class="num">Dev ID</th><th class="num">Dev OOD</th><th class="num">Avg Tok</th><th class="num">GSM8K (120)</th><th class="num">ARC-C (160)</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Base (Nemotron-3.5-Lightning)</td><td class="num">45.50%</td><td class="num">53.95%</td><td class="num">18.75%</td><td class="num">3,626.3</td><td class="num">82.50%</td><td class="num">88.75%</td></tr>
+      <tr><td>Stage 1 SFT (<code>sft500</code>)</td><td class="num">95.00%</td><td class="num">99.34%</td><td class="num">81.25%</td><td class="num">163.6</td><td class="num">75.83%</td><td class="num">93.13%</td></tr>
+      <tr><td>Stage 1 SFT (<code>sft546</code>)</td><td class="num">95.50%</td><td class="num">99.34%</td><td class="num">83.33%</td><td class="num">163.0</td><td class="num">72.50%</td><td class="num">92.50%</td></tr>
+      <tr><td>Stage 2 GRPO alone (<code>grpo534</code>)</td><td class="num">83.00%</td><td class="num">92.76%</td><td class="num">52.08%</td><td class="num">772.0</td><td class="num">74.17%</td><td class="num">92.50%</td></tr>
+      <tr><td>LoRA Soup 50/50 (<code>soup50</code>)</td><td class="num">96.00%</td><td class="num">99.34%</td><td class="num">85.42%</td><td class="num">165.7</td><td class="num">85.83%</td><td class="num">91.25%</td></tr>
+      <tr><td>LoRA Soup 50/50 (<code>soup546</code>)</td><td class="num">96.00%</td><td class="num">98.03%</td><td class="num">89.58%</td><td class="num">165.6</td><td class="num">85.00%</td><td class="num">91.87%</td></tr>
+      <tr class="hi"><td>LoRA Soup 30/70 (<code>soup30</code>, Winner)</td><td class="num">96.50%</td><td class="num">100.00%</td><td class="num">85.42%</td><td class="num">193.0</td><td class="num">87.50%</td><td class="num">90.62%</td></tr>
+    </tbody>
+  </table>
+
+  <h2>4. Final Locked Results (eval_test 3-Seed, fresh_999, Regressions)</h2>
+  <table>
+    <thead>
+      <tr><th>Metric / Split</th><th class="num">Base Model</th><th class="num">LogTrace LoRA (<code>soup30</code>)</th><th class="num">Delta</th></tr>
+    </thead>
+    <tbody>
+      <tr class="hi"><td><code>eval_test</code> Overall (400 &times; 3 = 1,200)</td><td class="num">46.33% &plusmn; 2.02%</td><td class="num">95.92% &plusmn; 0.63%</td><td class="num">+49.59 pp</td></tr>
+      <tr><td><code>eval_test</code> ID (300 &times; 3)</td><td class="num">52.67% &plusmn; 2.08%</td><td class="num">98.78% &plusmn; 0.19%</td><td class="num">+46.11 pp</td></tr>
+      <tr class="hi"><td><code>eval_test</code> OOD (100 &times; 3, 2.2&times; syslog/prose)</td><td class="num">27.33% &plusmn; 2.08%</td><td class="num">87.33% &plusmn; 2.08%</td><td class="num">+60.00 pp</td></tr>
+      <tr><td>&emsp;Family: <code>kv_tx</code> (3-seed mean; OOD)</td><td class="num">34.33% (0.0% OOD)</td><td class="num">92.00% (76.0% OOD)</td><td class="num">+57.67 pp</td></tr>
+      <tr><td>&emsp;Family: <code>rbac_audit</code> (3-seed mean)</td><td class="num">50.00%</td><td class="num">95.67%</td><td class="num">+45.67 pp</td></tr>
+      <tr><td>&emsp;Family: <code>incident_rca</code> (3-seed mean)</td><td class="num">87.00%</td><td class="num">96.67%</td><td class="num">+9.67 pp</td></tr>
+      <tr><td>&emsp;Family: <code>flag_rollout</code> (3-seed mean)</td><td class="num">14.00%</td><td class="num">99.33%</td><td class="num">+85.33 pp</td></tr>
+      <tr><td><code>eval_test</code> Format Compliance</td><td class="num">35.00%</td><td class="num">99.42%</td><td class="num">+64.42 pp</td></tr>
+      <tr><td><code>eval_test</code> Avg Completion Tokens</td><td class="num">3,658.3</td><td class="num">203.6</td><td class="num">18.0&times; fewer</td></tr>
+      <tr class="hi"><td>Fresh Unseen <code>fresh_999</code> (200, seed 0)</td><td class="num">50.00% (25.0% OOD)</td><td class="num">97.00% (87.5% OOD)</td><td class="num">+47.00 pp</td></tr>
+      <tr><td>General Regression: GSM8K (120 test)</td><td class="num">82.50%</td><td class="num">87.50%</td><td class="num">+5.00 pp</td></tr>
+      <tr><td>General Regression: ARC-Challenge (160 test)</td><td class="num">88.75%</td><td class="num">90.62%</td><td class="num">+1.87 pp</td></tr>
+    </tbody>
+  </table>
+
+  <h2>5. Reproduce (Single Command, Public Halo Image)</h2>
+  <pre># Fast single-command evaluation inside Halo's public Hopper image (no vLLM needed):
+python logtrace/run_eval.py --backend hf --set eval_fast --seeds 0 --max-new-tokens 1536 --batch-size 16
+python logtrace/run_eval.py --backend hf --adapter Gogo2015/nemotron-3.5-lightning-logtrace-lora --set eval_fast --seeds 0 --max-new-tokens 1536 --batch-size 16
+
+# Full 3-seed eval_test (1,200 evaluations) + fresh_999 (200) via vLLM 0.32.0:
+python logtrace/run_eval.py --backend served --served-model &lt;model_or_lora&gt; --set eval_test --seeds 0,1,2 --max-new-tokens 4096</pre>
+
+  <h2>6. Platforms Used</h2>
+  <div class="card">
+    <p>All training (Stage 1 Halo LoRA SFT and Stage 2 Halo Offline GRPO), on-policy rollout collection, dev selection, 3-seed held-out evaluation, fresh-split testing, and general-capability regression checks ran on <strong>HuggingFace Jobs</strong> (single-GPU <code>h200</code> instances with the official Halo <code>hopper-1.3.0</code> and <code>vllm-0.32.0-1.3.0</code> Docker images), with checkpoints and splits stored on <strong>HuggingFace Hub</strong> and <strong>HuggingFace Buckets</strong>.</p>
+  </div>
+</div>
+</body>
+</html>

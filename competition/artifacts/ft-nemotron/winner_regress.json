@@ -1,0 +1,12 @@
+{
+  "served_model": "soup30",
+  "gsm8k": {
+    "n": 120,
+    "accuracy": 0.875
+  },
+  "arc_challenge": {
+    "n": 160,
+    "accuracy": 0.9062
+  },
+  "elapsed_s": 18.4
+}

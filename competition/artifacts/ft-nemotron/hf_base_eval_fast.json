@@ -1,0 +1,56 @@
+{
+  "model": "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
+  "adapter": null,
+  "set": "eval_fast",
+  "backend": "hf",
+  "greedy": false,
+  "elapsed_s": 263.8,
+  "n_items": 48,
+  "n_seeds": 1,
+  "overall_acc": {
+    "mean": 0.125,
+    "sd": 0.0
+  },
+  "id_acc": {
+    "mean": 0.1667,
+    "sd": 0.0
+  },
+  "ood_acc": {
+    "mean": 0.0,
+    "sd": 0.0
+  },
+  "format_rate": {
+    "mean": 0.3125,
+    "sd": 0.0
+  },
+  "avg_completion_tokens": 1529.3,
+  "by_family_mean": {
+    "kv_tx": 0.0833,
+    "rbac_audit": 0.3333,
+    "incident_rca": 0.0833,
+    "flag_rollout": 0.0
+  },
+  "per_seed": [
+    {
+      "n": 48,
+      "overall_acc": 0.125,
+      "id_acc": 0.1667,
+      "ood_acc": 0.0,
+      "format_rate": 0.3125,
+      "avg_completion_tokens": 1529.3,
+      "by_family": {
+        "kv_tx": 0.0833,
+        "rbac_audit": 0.3333,
+        "incident_rca": 0.0833,
+        "flag_rollout": 0.0
+      },
+      "by_family_ood": {
+        "kv_tx": 0.0,
+        "rbac_audit": 0.0,
+        "incident_rca": 0.0,
+        "flag_rollout": 0.0
+      },
+      "seed": 0
+    }
+  ]
+}

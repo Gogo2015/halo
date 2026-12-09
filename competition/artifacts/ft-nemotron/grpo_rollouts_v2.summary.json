@@ -1,0 +1,40 @@
+{
+  "served_model": "sft500",
+  "prompts": 1150,
+  "k": 6,
+  "kept_non_degenerate_groups": 285,
+  "kept_completions": 1710,
+  "elapsed_s": 362.0,
+  "by_family": {
+    "kv_tx": {
+      "total": 300,
+      "pass1": 0.86,
+      "passk": 0.9267,
+      "kept_groups": 45
+    },
+    "rbac_audit": {
+      "total": 150,
+      "pass1": 0.9467,
+      "passk": 0.98,
+      "kept_groups": 12
+    },
+    "flag_rollout": {
+      "total": 150,
+      "pass1": 0.94,
+      "passk": 0.9733,
+      "kept_groups": 12
+    },
+    "gsm8k_train": {
+      "total": 400,
+      "pass1": 0.7175,
+      "passk": 0.955,
+      "kept_groups": 211
+    },
+    "arc_train": {
+      "total": 150,
+      "pass1": 0.94,
+      "passk": 0.9533,
+      "kept_groups": 5
+    }
+  }
+}

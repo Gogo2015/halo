@@ -1,0 +1,98 @@
+{
+  "model": "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
+  "adapter": null,
+  "set": "eval_test",
+  "backend": "served",
+  "greedy": false,
+  "elapsed_s": 218.1,
+  "n_items": 400,
+  "n_seeds": 3,
+  "overall_acc": {
+    "mean": 0.9592,
+    "sd": 0.0063
+  },
+  "id_acc": {
+    "mean": 0.9878,
+    "sd": 0.0019
+  },
+  "ood_acc": {
+    "mean": 0.8733,
+    "sd": 0.0208
+  },
+  "format_rate": {
+    "mean": 0.9942,
+    "sd": 0.0052
+  },
+  "avg_completion_tokens": 203.6,
+  "by_family_mean": {
+    "kv_tx": 0.92,
+    "rbac_audit": 0.9567,
+    "incident_rca": 0.9667,
+    "flag_rollout": 0.9933
+  },
+  "per_seed": [
+    {
+      "n": 400,
+      "overall_acc": 0.96,
+      "id_acc": 0.9867,
+      "ood_acc": 0.88,
+      "format_rate": 1.0,
+      "avg_completion_tokens": 186.1,
+      "by_family": {
+        "kv_tx": 0.91,
+        "rbac_audit": 0.97,
+        "incident_rca": 0.96,
+        "flag_rollout": 1.0
+      },
+      "by_family_ood": {
+        "kv_tx": 0.72,
+        "rbac_audit": 0.96,
+        "incident_rca": 0.84,
+        "flag_rollout": 1.0
+      },
+      "seed": 0
+    },
+    {
+      "n": 400,
+      "overall_acc": 0.9525,
+      "id_acc": 0.9867,
+      "ood_acc": 0.85,
+      "format_rate": 0.99,
+      "avg_completion_tokens": 214.8,
+      "by_family": {
+        "kv_tx": 0.92,
+        "rbac_audit": 0.93,
+        "incident_rca": 0.97,
+        "flag_rollout": 0.99
+      },
+      "by_family_ood": {
+        "kv_tx": 0.76,
+        "rbac_audit": 0.8,
+        "incident_rca": 0.88,
+        "flag_rollout": 0.96
+      },
+      "seed": 1
+    },
+    {
+      "n": 400,
+      "overall_acc": 0.965,
+      "id_acc": 0.99,
+      "ood_acc": 0.89,
+      "format_rate": 0.9925,
+      "avg_completion_tokens": 209.9,
+      "by_family": {
+        "kv_tx": 0.93,
+        "rbac_audit": 0.97,
+        "incident_rca": 0.97,
+        "flag_rollout": 0.99
+      },
+      "by_family_ood": {
+        "kv_tx": 0.8,
+        "rbac_audit": 0.92,
+        "incident_rca": 0.88,
+        "flag_rollout": 0.96
+      },
+      "seed": 2
+    }
+  ]
+}

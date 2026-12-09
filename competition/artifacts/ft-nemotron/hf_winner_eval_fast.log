@@ -1,0 +1,466 @@
+
+config.json:   0%|          | 0.00/2.35k [00:00<?, ?B/s][Aconfig.json: 100%|██████████| 2.35k/2.35k [00:00<00:00, 15.8MB/s]
+[INFO|configuration_utils.py:1037] 2026-12-09 01:58:52,286 >> loading configuration file config.json from cache at /root/.cache/huggingface/hub/models--nvidia--NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16/snapshots/a9904d24bcc1d289a1950fa9d2b978c47cf903b9/config.json
+[INFO|configuration_utils.py:1109] 2026-12-09 01:58:52,294 >> Model config NemotronHConfig {
+  "architectures": [
+    "NemotronHForCausalLM"
+  ],
+  "attention_bias": false,
+  "attention_dropout": 0.0,
+  "bos_token_id": 1,
+  "chunk_size": 128,
+  "conv_kernel": 4,
+  "dtype": "bfloat16",
+  "eos_token_id": 2,
+  "expand": 2,
+  "head_dim": 128,
+  "hidden_dropout": 0.0,
+  "hidden_size": 2688,
+  "initializer_range": 0.02,
+  "intermediate_size": 1856,
+  "layer_norm_epsilon": 1e-05,
+  "layers_block_type": [
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "full_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "full_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "full_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "full_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "full_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "full_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "moe"
+  ],
+  "mamba_head_dim": 64,
+  "mamba_hidden_act": "silu",
+  "mamba_num_heads": 64,
+  "mamba_proj_bias": false,
+  "mamba_ssm_cache_dtype": "float32",
+  "max_position_embeddings": 262144,
+  "mlp_bias": false,
+  "mlp_hidden_act": "relu2",
+  "model_type": "nemotron_h",
+  "moe_intermediate_size": 1856,
+  "moe_latent_size": null,
+  "moe_shared_expert_intermediate_size": 3712,
+  "moe_shared_expert_overlap": true,
+  "mtp_layers_block_type": [
+    "full_attention",
+    "moe"
+  ],
+  "n_group": 1,
+  "n_groups": 8,
+  "n_routed_experts": 128,
+  "n_shared_experts": 1,
+  "norm_eps": 1e-05,
+  "norm_topk_prob": true,
+  "num_attention_heads": 32,
+  "num_experts_per_tok": 6,
+  "num_key_value_heads": 2,
+  "num_logits_to_keep": 1,
+  "num_nextn_predict_layers": 1,
+  "output_router_logits": false,
+  "pad_token_id": 0,
+  "partial_rotary_factor": 1.0,
+  "rescale_prenorm_residual": true,
+  "residual_in_fp32": false,
+  "rope_theta": 10000,
+  "routed_scaling_factor": 2.5,
+  "sliding_window": null,
+  "ssm_state_size": 128,
+  "tie_word_embeddings": false,
+  "time_step_floor": 0.0001,
+  "time_step_limit": [
+    0.0,
+    {
+      "__float__": "Infinity"
+    }
+  ],
+  "time_step_max": 0.1,
+  "time_step_min": 0.001,
+  "topk_group": 1,
+  "transformers_version": "5.24.1",
+  "use_bias": false,
+  "use_cache": true,
+  "use_conv_bias": true,
+  "use_mamba_kernels": true,
+  "vocab_size": 131072
+}
+
+
+tokenizer_config.json:   0%|          | 0.00/177k [00:00<?, ?B/s][Atokenizer_config.json: 100%|██████████| 177k/177k [00:00<00:00, 1.52MB/s]
+
+tokenizer.json: reconstructing file:   0%|          |  0.00B / 17.1MB            [Atokenizer.json: downloading bytes:           |  0.00B            tokenizer.json: downloading bytes: █         | 1.77MB, 57.6kB/s  
+tokenizer.json: reconstructing file: 100%|██████████| 17.1MB / 17.1MB            [Atokenizer.json: downloading bytes: ██████████| 4.48MB,  433kB/s  tokenizer.json: downloading bytes: ██████████| 4.48MB,  433kB/s  
+tokenizer.json: reconstructing file: 100%|██████████| 17.1MB / 17.1MB, 1.66MB/s  
+
+special_tokens_map.json:   0%|          | 0.00/563 [00:00<?, ?B/s][Aspecial_tokens_map.json: 100%|██████████| 563/563 [00:00<00:00, 4.57MB/s]
+
+chat_template.jinja:   0%|          | 0.00/9.87k [00:00<?, ?B/s][Achat_template.jinja: 100%|██████████| 9.87k/9.87k [00:00<00:00, 40.1MB/s]
+[INFO|configuration_utils.py:1037] 2026-12-09 01:58:55,398 >> loading configuration file config.json from cache at /root/.cache/huggingface/hub/models--nvidia--NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16/snapshots/a9904d24bcc1d289a1950fa9d2b978c47cf903b9/config.json
+[INFO|configuration_utils.py:1109] 2026-12-09 01:58:55,400 >> Model config NemotronHConfig {
+  "architectures": [
+    "NemotronHForCausalLM"
+  ],
+  "attention_bias": false,
+  "attention_dropout": 0.0,
+  "bos_token_id": 1,
+  "chunk_size": 128,
+  "conv_kernel": 4,
+  "dtype": "bfloat16",
+  "eos_token_id": 2,
+  "expand": 2,
+  "head_dim": 128,
+  "hidden_dropout": 0.0,
+  "hidden_size": 2688,
+  "initializer_range": 0.02,
+  "intermediate_size": 1856,
+  "layer_norm_epsilon": 1e-05,
+  "layers_block_type": [
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "full_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "full_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "full_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "full_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "full_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "full_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "moe",
+    "linear_attention",
+    "moe"
+  ],
+  "mamba_head_dim": 64,
+  "mamba_hidden_act": "silu",
+  "mamba_num_heads": 64,
+  "mamba_proj_bias": false,
+  "mamba_ssm_cache_dtype": "float32",
+  "max_position_embeddings": 262144,
+  "mlp_bias": false,
+  "mlp_hidden_act": "relu2",
+  "model_type": "nemotron_h",
+  "moe_intermediate_size": 1856,
+  "moe_latent_size": null,
+  "moe_shared_expert_intermediate_size": 3712,
+  "moe_shared_expert_overlap": true,
+  "mtp_layers_block_type": [
+    "full_attention",
+    "moe"
+  ],
+  "n_group": 1,
+  "n_groups": 8,
+  "n_routed_experts": 128,
+  "n_shared_experts": 1,
+  "norm_eps": 1e-05,
+  "norm_topk_prob": true,
+  "num_attention_heads": 32,
+  "num_experts_per_tok": 6,
+  "num_key_value_heads": 2,
+  "num_logits_to_keep": 1,
+  "num_nextn_predict_layers": 1,
+  "output_router_logits": false,
+  "pad_token_id": 0,
+  "partial_rotary_factor": 1.0,
+  "rescale_prenorm_residual": true,
+  "residual_in_fp32": false,
+  "rope_theta": 10000,
+  "routed_scaling_factor": 2.5,
+  "sliding_window": null,
+  "ssm_state_size": 128,
+  "tie_word_embeddings": false,
+  "time_step_floor": 0.0001,
+  "time_step_limit": [
+    0.0,
+    {
+      "__float__": "Infinity"
+    }
+  ],
+  "time_step_max": 0.1,
+  "time_step_min": 0.001,
+  "topk_group": 1,
+  "transformers_version": "5.24.1",
+  "use_bias": false,
+  "use_cache": true,
+  "use_conv_bias": true,
+  "use_mamba_kernels": true,
+  "vocab_size": 131072
+}
+
+
+model.safetensors.index.json:   0%|          | 0.00/612k [00:00<?, ?B/s][Amodel.safetensors.index.json: 100%|██████████| 612k/612k [00:00<00:00, 5.40MB/s]
+[INFO|modeling_utils.py:764] 2026-12-09 01:58:55,811 >> loading weights file model.safetensors from cache at /root/.cache/huggingface/hub/models--nvidia--NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16/snapshots/a9904d24bcc1d289a1950fa9d2b978c47cf903b9/model.safetensors.index.json
+
+Downloading bytes:           |  0.00B            [A
+Reconstructing (incomplete total...): |          |  0.00B /  0.00B            [A
+Fetching 14 files:   0%|          | 0/14 [00:00<?, ?it/s][A
+Reconstructing (incomplete total...):   0%|          |  0.00B / 4.99GB            [A
+Reconstructing (incomplete total...):   0%|          |  0.00B / 9.99GB            [A
+Reconstructing (incomplete total...):   0%|          |  0.00B / 15.0GB            [A
+Reconstructing (incomplete total...):   0%|          |  0.00B / 20.0GB            [A
+Reconstructing (incomplete total...):   0%|          |  0.00B / 25.0GB            [A
+Reconstructing (incomplete total...):   0%|          |  0.00B / 29.9GB            [A
+Reconstructing (incomplete total...):   0%|          |  0.00B / 39.9GB            [A
+Reconstructing (incomplete total...):   0%|          |  0.00B / 39.9GB            [A
+Downloading bytes:           | 5.53MB,   ???B/s  [A
+Downloading bytes: ▏         |  775MB, 5.38MB/s  [A
+Reconstructing (incomplete total...):   0%|          | 67.1MB / 39.9GB            [A
+Downloading bytes: ▍         | 1.69GB,  449MB/s  [A
+Downloading bytes: ▍         | 1.77GB,  788MB/s  [A
+Reconstructing (incomplete total...):   3%|▎         | 1.13GB / 39.9GB, 30.1MB/s  [A
+Downloading bytes: ▋         | 2.73GB,  788MB/s  [A
+Reconstructing (incomplete total...):   7%|▋         | 2.67GB / 39.9GB,  403MB/s  [A
+Downloading bytes: ▉         | 3.88GB,  849MB/s  [A
+Reconstructing (incomplete total...):  11%|█         | 4.40GB / 39.9GB,  787MB/s  [A
+Downloading bytes: █▎        | 5.16GB,  952MB/s  [A
+Reconstructing (incomplete total...):  16%|█▌        | 6.29GB / 39.9GB, 1.03GB/s  [A
+Downloading bytes: █▋        | 6.50GB, 1.06GB/s  [A
+Reconstructing (incomplete total...):  20%|█▉        | 7.81GB / 39.9GB, 1.17GB/s  [A
+Downloading bytes: █▉        | 7.90GB, 1.13GB/s  [A
+Reconstructing (incomplete total...):  25%|██▌       | 10.1GB / 39.9GB, 1.27GB/s  [A
+Reconstructing (incomplete total...):  25%|██▌       | 10.1GB / 39.9GB, 1.69GB/s  [A
+Downloading bytes: ██▍       | 9.51GB, 1.22GB/s  [A
+Downloading bytes: ██▊       | 11.1GB, 1.32GB/s  [A
+Downloading bytes: ██▊       | 11.2GB, 1.51GB/s  [A
+Reconstructing (incomplete total...):  31%|███▏      | 12.6GB / 39.9GB, 1.69GB/s  [A
+Downloading bytes: ███▎      | 13.0GB, 1.51GB/s  [A
+Reconstructing (incomplete total...):  36%|███▋      | 14.6GB / 39.9GB, 1.68GB/s  [A
+Downloading bytes: ███▋      | 14.9GB, 1.57GB/s  [A
+Reconstructing (incomplete total...):  43%|████▎     | 17.3GB / 39.9GB, 1.75GB/s  [A
+Reconstructing (incomplete total...):  43%|████▎     | 17.3GB / 39.9GB, 1.95GB/s  [A
+Downloading bytes: ████▎     | 17.0GB, 1.64GB/s  [A
+Reconstructing (incomplete total...):  50%|█████     | 20.1GB / 39.9GB, 1.95GB/s  [A
+Downloading bytes: ████▊     | 19.1GB, 1.76GB/s  [A
+Downloading bytes: █████▎    | 21.2GB, 1.85GB/s  [A
+Reconstructing (incomplete total...):  58%|█████▊    | 23.2GB / 39.9GB, 1.98GB/s  [A
+Fetching 14 files:   7%|▋         | 1/14 [00:15<03:27, 15.95s/it][A
+Reconstructing (incomplete total...):  55%|█████▌    | 24.9GB / 44.9GB, 2.15GB/s  [A
+Downloading bytes: █████▏    | 23.4GB, 1.93GB/s  [A
+Reconstructing (incomplete total...):  58%|█████▊    | 26.0GB / 44.9GB, 2.15GB/s  [A
+Fetching 14 files:  14%|█▍        | 2/14 [00:17<01:28,  7.35s/it][A
+Reconstructing (incomplete total...):  57%|█████▋    | 28.4GB / 49.9GB, 2.18GB/s  [A
+Downloading bytes: █████▏    | 25.9GB, 1.98GB/s  [A
+Reconstructing (incomplete total...):  58%|█████▊    | 29.0GB / 49.9GB, 2.18GB/s  [A
+Reconstructing (incomplete total...):  55%|█████▌    | 30.2GB / 54.9GB, 2.34GB/s  [A
+Downloading bytes: █████▏    | 28.4GB, 2.10GB/s  [A
+Fetching 14 files:  29%|██▊       | 4/14 [00:18<00:31,  3.16s/it][A
+Reconstructing (incomplete total...):  54%|█████▎    | 32.1GB / 59.9GB, 2.34GB/s  [A
+Reconstructing (incomplete total...):  54%|█████▍    | 32.3GB / 59.9GB, 2.34GB/s  [A
+Downloading bytes: █████▏    | 31.1GB, 2.19GB/s  [A
+Reconstructing (incomplete total...):  59%|█████▉    | 35.5GB / 59.9GB, 2.54GB/s  [A
+Downloading bytes: █████▋    | 33.8GB, 2.34GB/s  [A
+Downloading bytes: █████▋    | 33.8GB, 2.49GB/s  [A
+Reconstructing (incomplete total...):  65%|██████▍   | 38.8GB / 59.9GB, 2.69GB/s  [A
+Reconstructing (incomplete total...):  61%|██████▏   | 38.8GB / 63.2GB, 2.81GB/s  [A
+Fetching 14 files:  43%|████▎     | 6/14 [00:21<00:17,  2.24s/it][A
+Reconstructing (incomplete total...):  60%|█████▉    | 39.4GB / 65.8GB, 2.81GB/s  [A
+Downloading bytes: █████▌    | 36.3GB, 2.49GB/s  [A
+Reconstructing (incomplete total...):  63%|██████▎   | 41.7GB / 65.8GB, 2.81GB/s  [A
+Downloading bytes: █████▊    | 38.6GB, 2.23GB/s  [A
+Downloading bytes: ██████▏   | 40.9GB, 2.18GB/s  [A
+Reconstructing (incomplete total...):  67%|██████▋   | 44.4GB / 65.8GB, 2.39GB/s  [A
+Downloading bytes: ██████▌   | 43.1GB, 2.17GB/s  [A
+Fetching 14 files:  64%|██████▍   | 9/14 [00:25<00:09,  1.83s/it][A
+Reconstructing (incomplete total...):  76%|███████▌  | 49.9GB / 65.8GB, 1.94GB/s  [A
+Downloading bytes: ██████▉   | 45.4GB, 2.18GB/s  [A
+Downloading bytes: ███████▏  | 47.6GB, 2.21GB/s  [A
+Reconstructing (incomplete total...):  82%|████████▏ | 53.9GB / 65.8GB, 2.67GB/s  [A
+Fetching 14 files:  79%|███████▊  | 11/14 [00:27<00:04,  1.62s/it][A
+Downloading bytes: ███████▋  | 50.6GB, 2.20GB/s  [A
+Reconstructing (incomplete total...):  87%|████████▋ | 57.5GB / 65.8GB, 2.68GB/s  [A
+Downloading bytes: ████████  | 53.2GB, 2.38GB/s  [A
+Reconstructing (incomplete total...):  92%|█████████▏| 60.7GB / 65.8GB, 2.61GB/s  [A
+Downloading bytes: ████████▌ | 56.0GB, 2.28GB/s  [A
+Downloading bytes: ████████▌ | 56.0GB, 2.59GB/s  [A
+Downloading bytes: ████████▌ | 56.0GB, 2.59GB/s  [A
+Fetching 14 files:  86%|████████▌ | 12/14 [00:30<00:03,  1.92s/it][A
+Reconstructing (incomplete total...): 100%|█████████▉| 65.7GB / 65.8GB, 2.36GB/s  [A
+Fetching 14 files: 100%|██████████| 14/14 [00:38<00:00,  2.65s/it][AFetching 14 files: 100%|██████████| 14/14 [00:38<00:00,  2.78s/it]
+
+Downloading bytes: ██████████| 56.8GB, 2.59GB/s  [A
+Download complete: ██████████| 56.8GB, 2.59GB/s  [A
+Reconstruction complete: 100%|██████████| 65.8GB / 65.8GB, 1.11GB/s               [A[INFO|configuration_utils.py:1154] 2026-12-09 01:59:34,826 >> Generate config GenerationConfig {
+  "bos_token_id": 1,
+  "eos_token_id": 2,
+  "output_attentions": false,
+  "output_hidden_states": false,
+  "pad_token_id": 0,
+  "use_cache": true
+}
+
+Download complete: ██████████| 56.8GB, 2.59GB/s  
+Reconstruction complete: 100%|██████████| 65.8GB / 65.8GB, 1.11GB/s  
+[INFO|accelerate.py:293] 2026-12-09 01:59:34,940 >> We will use 90% of the memory on device 0 for storing the model, and 10% for the buffer to avoid OOM. You can set `max_memory` in to a higher value to use more memory (at your own risk).
+
+Loading weights:   0%|          | 0/401 [00:00<?, ?it/s][A
+Loading weights:  15%|█▍        | 60/401 [00:01<00:05, 59.89it/s][A
+Loading weights:  30%|██▉       | 120/401 [00:02<00:06, 43.79it/s][A
+Loading weights:  42%|████▏     | 170/401 [00:03<00:05, 44.85it/s][A
+Loading weights:  56%|█████▌    | 223/401 [00:04<00:03, 46.67it/s][A
+Loading weights:  69%|██████▉   | 276/401 [00:05<00:02, 47.33it/s][A
+Loading weights:  82%|████████▏ | 329/401 [00:06<00:01, 48.27it/s][A
+Loading weights:  94%|█████████▍| 378/401 [00:08<00:00, 45.15it/s][ALoading weights: 100%|██████████| 401/401 [00:08<00:00, 46.36it/s]
+
+generation_config.json:   0%|          | 0.00/210 [00:00<?, ?B/s][Ageneration_config.json: 100%|██████████| 210/210 [00:00<00:00, 1.45MB/s]
+[INFO|configuration_utils.py:1110] 2026-12-09 01:59:45,304 >> loading configuration file generation_config.json from cache at /root/.cache/huggingface/hub/models--nvidia--NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16/snapshots/a9904d24bcc1d289a1950fa9d2b978c47cf903b9/generation_config.json
+[INFO|configuration_utils.py:1154] 2026-12-09 01:59:45,304 >> Generate config GenerationConfig {
+  "bos_token_id": 1,
+  "do_sample": true,
+  "eos_token_id": [
+    2,
+    11
+  ],
+  "pad_token_id": 0,
+  "temperature": 1.0,
+  "top_p": 0.95
+}
+
+
+adapter_config.json:   0%|          | 0.00/1.20k [00:00<?, ?B/s][Aadapter_config.json: 100%|██████████| 1.20k/1.20k [00:00<00:00, 10.6MB/s]
+
+adapter_model.safetensors: reconstructing file:   0%|          |  0.00B / 53.2MB            [Aadapter_model.safetensors: downloading bytes:           |  0.00B            adapter_model.safetensors: downloading bytes:           |  294kB, 10.0kB/s  adapter_model.safetensors: downloading bytes: ██████▏   | 33.1MB, 2.71MB/s  
+adapter_model.safetensors: reconstructing file: 100%|██████████| 53.2MB / 53.2MB            [Aadapter_model.safetensors: downloading bytes: ██████████| 45.3MB, 4.02MB/s  adapter_model.safetensors: downloading bytes: ██████████| 45.3MB, 4.02MB/s  
+adapter_model.safetensors: reconstructing file: 100%|██████████| 53.2MB / 53.2MB, 4.97MB/s  
+[WARNING|logging.py:340] 2026-12-09 01:59:49,540 >> `mamba_chunk_scan_combined` is falling back to its reference PyTorch implementation because `mamba_ssm` is not installed. This is correct but much slower; install `mamba_ssm` for the optimized kernel.
+[INFO|logging.py:355] 2026-12-09 01:59:52,020 >> We will be switching to 'batched_mm' for the decoding stage as it is much more performant than 'grouped_mm' on smaller inputs. If you experience any issues with this, please open an issue on the Hugging Face Transformers GitHub repository.
+[WARNING|logging.py:340] 2026-12-09 01:59:52,083 >> `selective_state_update` is falling back to its reference PyTorch implementation because `mamba_ssm` is not installed. This is correct but much slower; install `mamba_ssm` for the optimized kernel.
+seed 0 rows 16/48: 364 steps in 32.8s
+seed 0 rows 32/48: 426 steps in 25.0s
+seed 0 rows 48/48: 930 steps in 61.6s
+{
+  "model": "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
+  "adapter": "Gogo2015/nemotron-3.5-lightning-logtrace-lora",
+  "set": "eval_fast",
+  "backend": "hf",
+  "greedy": false,
+  "elapsed_s": 119.6,
+  "n_items": 48,
+  "n_seeds": 1,
+  "overall_acc": {
+    "mean": 0.9583,
+    "sd": 0.0
+  },
+  "id_acc": {
+    "mean": 1.0,
+    "sd": 0.0
+  },
+  "ood_acc": {
+    "mean": 0.8333,
+    "sd": 0.0
+  },
+  "format_rate": {
+    "mean": 1.0,
+    "sd": 0.0
+  },
+  "avg_completion_tokens": 203.5,
+  "by_family_mean": {
+    "kv_tx": 1.0,
+    "rbac_audit": 1.0,
+    "incident_rca": 0.8333,
+    "flag_rollout": 1.0
+  },
+  "per_seed": [
+    {
+      "n": 48,
+      "overall_acc": 0.9583,
+      "id_acc": 1.0,
+      "ood_acc": 0.8333,
+      "format_rate": 1.0,
+      "avg_completion_tokens": 203.5,
+      "by_family": {
+        "kv_tx": 1.0,
+        "rbac_audit": 1.0,
+        "incident_rca": 0.8333,
+        "flag_rollout": 1.0
+      },
+      "by_family_ood": {
+        "kv_tx": 1.0,
+        "rbac_audit": 1.0,
+        "incident_rca": 0.3333,
+        "flag_rollout": 1.0
+      },
+      "seed": 0
+    }
+  ]
+}
