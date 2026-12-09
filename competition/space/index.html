@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Halo opt-meta — +49.66% Muse-Glimmer-30B LoRA SFT on H200</title>
+<style>
+  :root {
+    --bg: #080d16; --card: #101928; --border: #20314b;
+    --text: #e6edf6; --muted: #92a6c2; --accent: #38bdf8; --hi: #60a5fa; --ok: #4ade80;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+         background: var(--bg); color: var(--text); line-height: 1.58; }
+  .wrap { max-width: 1020px; margin: 0 auto; padding: 36px 24px 72px; }
+  .pill { display: inline-block; padding: 5px 14px; border-radius: 999px; font-size: 12px; font-weight: 700;
+          letter-spacing: .06em; background: rgba(56,189,248,.14); border: 1px solid rgba(56,189,248,.45); color: #7dd3fc; }
+  h1 { font-size: 34px; margin: 14px 0 8px; line-height: 1.18; }
+  h2 { font-size: 21px; margin: 32px 0 12px; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+  .sub { color: var(--muted); font-size: 16px; margin: 0 0 24px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin: 20px 0; }
+  .stat { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; }
+  .stat .k { font-size: 11px; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
+  .stat .v { font-size: 28px; font-weight: 800; color: #38bdf8; margin: 4px 0 2px; }
+  .stat .d { font-size: 13px; color: var(--muted); }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; margin: 14px 0; }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 14px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.hi td { background: rgba(56,189,248,.10); font-weight: 600; }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+  pre { background: #060a11; border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; overflow-x: auto; }
+  .meta { color: var(--muted); font-size: 13px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <span class="pill">WHITE CIRCLE HALO COMPETITION &bull; OPT-META &bull; SFT-STEP-TIME</span>
+  <h1>1.50&times; Faster Muse-Glimmer-30B LoRA SFT + 32k Context Unlock</h1>
+  <p class="sub">Fused Muse-Glimmer Triton kernels, chunked softcap cross-entropy, version-cached BF16 LoRA linear, and memory-aware selective activation checkpointing deliver <strong>+49.66%</strong> official geometric mean speedup (<strong>1.33&times;&ndash;1.87&times;</strong> across all 9 both-fit points, zero slowdowns) on 1&times; NVIDIA H200 and unlock <strong>seq 32k batch 1</strong> at <strong>3,073.0 tokens/s/GPU</strong> where Base OOMs.</p>
+  <p class="meta">Team lead: <code>@Gogo2015</code> &bull; Model: <code>meta-models/Muse-Glimmer-30B</code> &bull; Row: <code>muse-glimmer-30b-sft-lora-1gpu</code> &bull; Branch: <code>opt-meta</code></p>
+
+  <div class="grid">
+    <div class="stat"><div class="k">Official Geometric Mean</div><div class="v">1.497&times;</div><div class="d">2,396.0 &rarr; 3,585.7 tok/s/GPU (+49.66%)</div></div>
+    <div class="stat"><div class="k">Peak Single-Point Speedup</div><div class="v">1.866&times;</div><div class="d">seq 1k&times;1 (+86.6%) &bull; 4k&times;1 hits 4,274.3 tok/s</div></div>
+    <div class="stat"><div class="k">seq 32k, batch 1</div><div class="v">3,073 tok/s</div><div class="d">Unlocked at 113.7 GiB (Base OOMs &gt;141 GiB)</div></div>
+    <div class="stat"><div class="k">Reference Verification</div><div class="v">7/7 Pass</div><div class="d">All 9 points &times; 3 repeats &bull; 728/728 params</div></div>
+  </div>
+
+  <h2>1. Five Modular Optimizations (Zero Sensitive-Path or Kit Edits)</h2>
+  <div class="card">
+    <ol>
+      <li><strong>Fused Muse-Glimmer Triton Kernels</strong> (<code>halo/kernels/muse_glimmer.py</code>): Custom Triton forward/backward kernels for Muse-Glimmer's centered RMSNorm (<code>1 + weight</code> with FP32 accumulation), SiLU-gated SwiGLU MLP, and fused attention output gating.</li>
+      <li><strong>Chunked Fused LM-Head + Tanh-Softcap Cross-Entropy</strong> (<code>halo/kernels/muse_glimmer.py</code>): Eliminates materializing the massive <code>[tokens &times; 202k]</code> FP32 logits plane, cutting peak VRAM by tens of GiB at long context and unlocking <code>seq 32k, batch 1</code> (<code>113.7 GiB</code>) where base Halo OOMs.</li>
+      <li><strong>Version-Cached BF16 LoRA Linear</strong> (<code>halo/models/families/muse_glimmer.py</code>): Custom BF16 LoRA autograd path caching low-precision adapter weights keyed on <code>(weight._version, dtype, data_ptr)</code>, removing ~1,456 redundant FP32&rarr;BF16 weight casts per step.</li>
+      <li><strong>Fused Projections &amp; Direct Attention Dispatch</strong> (<code>halo/models/families/muse_glimmer.py</code>): Streamlines decoder-layer QKV/gate-up projections and attention execution without altering model math.</li>
+      <li><strong>Memory-Aware Selective Activation Checkpointing</strong> (<code>halo/models/families/muse_glimmer.py</code>): Dynamically skips activation recomputation on the trailing <code>k</code> decoder layers (whose activations free before earlier checkpointed layers recompute) up to a conservative 92% VRAM ceiling, auto-disabling on smaller GPUs or 64k+ token budgets.</li>
+    </ol>
+  </div>
+
+  <h2>2. Official 3-Repeat H200 Results (compare.py run, 87 Launches)</h2>
+  <table>
+    <thead>
+      <tr><th>Point</th><th class="num">Base (tok/s)</th><th class="num">Head (tok/s)</th><th class="num">Speedup</th><th class="num">Base GiB</th><th class="num">Head GiB</th><th>Checks</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>seq 1k, batch 1</td><td class="num">1,838.6</td><td class="num">3,430.8</td><td class="num"><strong>1.866&times;</strong></td><td class="num">61.1</td><td class="num">75.0</td><td>7/7 ok</td></tr>
+      <tr><td>seq 1k, batch 16 (max)</td><td class="num">2,588.8</td><td class="num">3,506.8</td><td class="num"><strong>1.355&times;</strong></td><td class="num">111.8</td><td class="num">119.2</td><td>7/7 ok</td></tr>
+      <tr><td>seq 2k, batch 1</td><td class="num">2,200.5</td><td class="num">4,039.1</td><td class="num"><strong>1.835&times;</strong></td><td class="num">64.4</td><td class="num">92.3</td><td>7/7 ok</td></tr>
+      <tr><td>seq 2k, batch 8 (max)</td><td class="num">2,569.4</td><td class="num">3,465.9</td><td class="num"><strong>1.349&times;</strong></td><td class="num">111.8</td><td class="num">119.2</td><td>7/7 ok</td></tr>
+      <tr class="hi"><td>seq 4k, batch 1</td><td class="num">2,428.1</td><td class="num">4,274.3</td><td class="num"><strong>1.760&times;</strong></td><td class="num">71.2</td><td class="num">120.0</td><td>7/7 ok</td></tr>
+      <tr><td>seq 4k, batch 5 (max)</td><td class="num">2,556.1</td><td class="num">3,387.6</td><td class="num"><strong>1.325&times;</strong></td><td class="num">125.3</td><td class="num">117.6</td><td>7/7 ok</td></tr>
+      <tr><td>seq 8k, batch 1</td><td class="num">2,492.1</td><td class="num">3,618.7</td><td class="num"><strong>1.452&times;</strong></td><td class="num">84.7</td><td class="num">120.2</td><td>7/7 ok</td></tr>
+      <tr><td>seq 8k, batch 2 (max)</td><td class="num">2,523.3</td><td class="num">3,378.0</td><td class="num"><strong>1.339&times;</strong></td><td class="num">111.8</td><td class="num">119.2</td><td>7/7 ok</td></tr>
+      <tr><td>seq 16k, batch 1 (max)</td><td class="num">2,477.4</td><td class="num">3,287.0</td><td class="num"><strong>1.327&times;</strong></td><td class="num">111.8</td><td class="num">119.2</td><td>7/7 ok</td></tr>
+      <tr class="hi"><td>seq 32k, batch 1</td><td class="num">OOM</td><td class="num">3,073.0</td><td class="num"><strong>UNLOCKED</strong></td><td class="num">&gt;141</td><td class="num">113.7</td><td>Fits on head</td></tr>
+      <tr class="hi"><td><strong>Geometric Mean (9/9 both-fit)</strong></td><td class="num"><strong>2,396.0</strong></td><td class="num"><strong>3,585.7</strong></td><td class="num"><strong>1.497&times; (+49.66%)</strong></td><td class="num">&mdash;</td><td class="num">&mdash;</td><td><strong>verdict.pass: true</strong></td></tr>
+    </tbody>
+  </table>
+
+  <h2>3. Reproduce</h2>
+  <pre>python scripts/benchmarks/reference/compare.py measure muse-glimmer-30b-sft-lora-1gpu --point 4096x1</pre>
+  <p>Verified from fresh <code>git archive</code> exports of <code>HEAD</code> (<code>4,230.6 tok/s</code>, <code>step1_loss 1.0684</code>) and <code>base_commit d18283633f241412d888c2d9a3c3858698be38bd</code> (<code>2,414.5 tok/s</code>, <code>step1_loss 1.0681</code>, identical <code>batch_digests_sha256</code>). All 32 runnable CPU tests and <code>ruff check</code> pass, and FP32 GPU kernel parity matched within <code>9.54e-7</code> loss diff.</p>
+
+  <h2>4. Platforms Used</h2>
+  <div class="card">
+    <p>All kernel validation, CPU tests, 87-launch 3-repeat official reference benchmarking, and fresh <code>git archive</code> reproduction checks ran on <strong>HuggingFace Jobs</strong> (single-GPU <code>h200</code> instances with the official Halo <code>hopper-1.3.0</code> Docker image), with intermediate bundles and logs stored in <strong>HuggingFace Buckets</strong>.</p>
+  </div>
+</div>
+</body>
+</html>
