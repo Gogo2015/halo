@@ -57,15 +57,16 @@ def _noise_line(rng: random.Random, ts: str, ood: bool) -> str:
 # ---------------------------------------------------------------------------
 # 1. KV_TX: Interleaved Transactional KV Store with Savepoints & Rollbacks
 # ---------------------------------------------------------------------------
-def generate_kv_tx(seed: int, ood: bool = False) -> LogItem:
+def generate_kv_tx(seed: int, ood: bool = False, *, long_id: bool = False) -> LogItem:
+    hard = ood or long_id
     rng = random.Random(seed)
-    keys = [f"k_{c}" for c in ("alpha", "beta", "gamma", "delta", "eps", "zeta")[: (6 if ood else 4)]]
+    keys = [f"k_{c}" for c in ("alpha", "beta", "gamma", "delta", "eps", "zeta")[: (6 if hard else 4)]]
     target_key = rng.choice(keys)
     committed: dict[str, int | None] = {k: rng.randint(5, 40) for k in keys}
     init_committed = dict(committed)
 
-    n_tx = rng.randint(7, 9) if ood else rng.randint(4, 5)
-    noise_rate = 0.38 if ood else 0.22
+    n_tx = rng.randint(7, 9) if hard else rng.randint(4, 5)
+    noise_rate = 0.38 if hard else 0.22
 
     lines: list[str] = []
     ts_idx = 0
@@ -99,14 +100,14 @@ def generate_kv_tx(seed: int, ood: bool = False) -> LogItem:
 
     # Ensure multiple transactions interleave cleanly (serializable per-tx write buffer applied on COMMIT)
     while idx_pending < len(pending_txs) or active:
-        can_open = idx_pending < len(pending_txs) and len(active) < (3 if ood else 2)
+        can_open = idx_pending < len(pending_txs) and len(active) < (3 if hard else 2)
         if can_open and (not active or rng.random() < 0.45):
             tid = pending_txs[idx_pending]
             idx_pending += 1
             active[tid] = {
                 "ops": [],  # list of (op, key, val)
                 "savepoints": {},  # sp_name -> len(ops)
-                "steps_left": rng.randint(3, 4) if ood else rng.randint(2, 3),
+                "steps_left": rng.randint(3, 4) if hard else rng.randint(2, 3),
                 "sp_count": 0,
             }
             emit("BEGIN", f"tx={tid}", f"begin transaction {tid}")
@@ -211,11 +212,12 @@ def generate_kv_tx(seed: int, ood: bool = False) -> LogItem:
 # ---------------------------------------------------------------------------
 # 2. RBAC_AUDIT: Chronological Cloud IAM / RBAC Policy Audit Trail
 # ---------------------------------------------------------------------------
-def generate_rbac_audit(seed: int, ood: bool = False) -> LogItem:
+def generate_rbac_audit(seed: int, ood: bool = False, *, long_id: bool = False) -> LogItem:
+    hard = ood or long_id
     rng = random.Random(seed)
-    users = ["alice", "bob", "carol", "dave", "erin"][: (5 if ood else 3)]
-    groups = ["eng", "ops", "sec", "ml", "interns"][: (5 if ood else 3)]
-    resources = ["prod-db", "billing-api", "model-bucket", "audit-logs"][: (4 if ood else 3)]
+    users = ["alice", "bob", "carol", "dave", "erin"][: (5 if hard else 3)]
+    groups = ["eng", "ops", "sec", "ml", "interns"][: (5 if hard else 3)]
+    resources = ["prod-db", "billing-api", "model-bucket", "audit-logs"][: (4 if hard else 3)]
 
     target_user = rng.choice(users)
     target_res = rng.choice(resources)
@@ -232,8 +234,8 @@ def generate_rbac_audit(seed: int, ood: bool = False) -> LogItem:
     direct_deny: dict[str, set[str]] = {u: set() for u in users}
     group_deny: dict[str, set[str]] = {g: set() for g in groups}
 
-    n_events = rng.randint(36, 48) if ood else rng.randint(16, 22)
-    noise_rate = 0.30 if ood else 0.18
+    n_events = rng.randint(36, 48) if hard else rng.randint(16, 22)
+    noise_rate = 0.30 if hard else 0.18
 
     lines: list[str] = []
     op_log: list[tuple] = []
@@ -365,13 +367,14 @@ def generate_rbac_audit(seed: int, ood: bool = False) -> LogItem:
 # ---------------------------------------------------------------------------
 # 3. INCIDENT_RCA: Microservice Cascade & Root-Cause Attribution
 # ---------------------------------------------------------------------------
-def generate_incident_rca(seed: int, ood: bool = False) -> LogItem:
+def generate_incident_rca(seed: int, ood: bool = False, *, long_id: bool = False) -> LogItem:
+    hard = ood or long_id
     rng = random.Random(seed)
     all_svcs = ["edge-gw", "auth-svc", "order-api", "cart-svc", "inventory-db", "payment-svc", "cache-redis", "search-idx", "billing-db", "queue-bus"]
-    n_svcs = 8 if ood else 6
+    n_svcs = 8 if hard else 6
     svcs = rng.sample(all_svcs, n_svcs)
     # Build a clean dependency chain for the outage + parallel distractor branches
-    chain_len = rng.randint(4, 5) if ood else 3
+    chain_len = rng.randint(4, 5) if hard else 3
     chain = svcs[:chain_len]  # chain[0] is user-facing symptom, chain[-1] is root cause!
     distractors = svcs[chain_len:]
 
@@ -390,7 +393,7 @@ def generate_incident_rca(seed: int, ood: bool = False) -> LogItem:
     # Build chronological events: harmless deploys/recoveries + true fault at root_svc + cascade up to symptom_svc
     events: list[tuple[str, str, str]] = []
     # 1. Early harmless deploys/flips (some on distractors, some rolled back cleanly)
-    n_decoy = rng.randint(12, 16) if ood else rng.randint(5, 8)
+    n_decoy = rng.randint(12, 16) if hard else rng.randint(5, 8)
     used_evs = {root_ev}
 
     def next_ev() -> str:
@@ -426,7 +429,7 @@ def generate_incident_rca(seed: int, ood: bool = False) -> LogItem:
         cascade.append(("UPSTREAM_ERR", f"id={ceid} svc={caller} upstream={callee} err=503", f"{caller} reported 503 due to failing upstream {callee} ({ceid})"))
 
     for c_ev in cascade:
-        for _ in range(rng.randint(3, 6) if ood else rng.randint(1, 3)):
+        for _ in range(rng.randint(3, 6) if hard else rng.randint(1, 3)):
             s = rng.choice(distractors)
             eid = next_ev()
             events.append(("WARN_RETRY", f"id={eid} svc={s} detail=transient_retry_ok", f"transient retry {eid} on {s} recovered immediately"))
@@ -438,7 +441,7 @@ def generate_incident_rca(seed: int, ood: bool = False) -> LogItem:
 
     lines: list[str] = []
     ts_idx = 0
-    noise_rate = 0.45 if ood else 0.25
+    noise_rate = 0.45 if hard else 0.25
     dep_str = ", ".join(f"{a}->{b}" for a, b in edges)
     if ood:
         lines.append(f"[{_fmt_ts(ts_idx)}] TOPOLOGY :: service call graph: {dep_str}")
@@ -493,9 +496,10 @@ def generate_incident_rca(seed: int, ood: bool = False) -> LogItem:
 # ---------------------------------------------------------------------------
 # 4. FLAG_ROLLOUT: Feature-Flag & Canary Config Precedence Stream
 # ---------------------------------------------------------------------------
-def generate_flag_rollout(seed: int, ood: bool = False) -> LogItem:
+def generate_flag_rollout(seed: int, ood: bool = False, *, long_id: bool = False) -> LogItem:
+    hard = ood or long_id
     rng = random.Random(seed)
-    flags = ["checkout_v2", "ranker_exp", "search_rerank", "video_hdr"][: (4 if ood else 3)]
+    flags = ["checkout_v2", "ranker_exp", "search_rerank", "video_hdr"][: (4 if hard else 3)]
     variants = ["CONTROL", "CANARY_A", "CANARY_B", "LEGACY", "FAST_PATH"]
     regions = ["us-east", "eu-west", "ap-south"]
     tiers = ["free", "pro", "enterprise"]
@@ -518,8 +522,8 @@ def generate_flag_rollout(seed: int, ood: bool = False) -> LogItem:
     region_rule: dict[tuple[str, str], str | None] = {}
     tier_rule: dict[tuple[str, str], str | None] = {}
 
-    n_events = rng.randint(36, 48) if ood else rng.randint(16, 22)
-    noise_rate = 0.30 if ood else 0.18
+    n_events = rng.randint(36, 48) if hard else rng.randint(16, 22)
+    noise_rate = 0.30 if hard else 0.18
 
     lines: list[str] = []
     op_log: list[tuple] = []
@@ -673,5 +677,5 @@ _GEN_MAP = {
 }
 
 
-def generate_item(family: str, seed: int, *, ood: bool = False) -> LogItem:
-    return _GEN_MAP[family](seed, ood=ood)
+def generate_item(family: str, seed: int, *, ood: bool = False, long_id: bool = False) -> LogItem:
+    return _GEN_MAP[family](seed, ood=ood, long_id=long_id)

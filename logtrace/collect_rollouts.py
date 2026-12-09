@@ -20,7 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from logtrace.dataset import build_split_items  # noqa: E402
-from logtrace.generators import FAMILIES, LogItem  # noqa: E402
+from logtrace.generators import FAMILIES, LogItem, generate_item  # noqa: E402
 from logtrace.grading import grade_prediction  # noqa: E402
 from logtrace.regress import _extract_arc_label, _extract_gsm8k_num, _nums_equal  # noqa: E402
 
@@ -72,8 +72,12 @@ def main() -> None:
     parser.add_argument("--base-url", default="http://127.0.0.1:8000/v1")
     parser.add_argument("--served-model", required=True)
     parser.add_argument("--count", type=int, default=1200, help="Number of ID logtrace train_grpo prompts.")
+    parser.add_argument("--long-id", action="store_true", help="Generate longer-horizon ID (kv_structured) prompts (seeds 900000+).")
+    parser.add_argument("--families", default="kv_tx,kv_tx,rbac_audit,flag_rollout", help="Family weights for --long-id sampling.")
     parser.add_argument("--gsm8k-n", type=int, default=0)
     parser.add_argument("--arc-n", type=int, default=0)
+    parser.add_argument("--gsm8k-json", type=Path, default=None)
+    parser.add_argument("--arc-json", type=Path, default=None)
     parser.add_argument("--k", type=int, default=6)
     parser.add_argument("--temperature", type=float, default=0.85)
     parser.add_argument("--top-p", type=float, default=0.95)
@@ -86,7 +90,23 @@ def main() -> None:
     tasks: list[dict] = []
 
     if args.count > 0:
-        for idx, item in enumerate(build_split_items("train_grpo", count=args.count)):
+        if args.long_id:
+            fams = [f.strip() for f in args.families.split(",") if f.strip()]
+            seen_h: set[str] = set()
+            seed_cur = 900_000
+            items: list[LogItem] = []
+            for idx in range(args.count):
+                fam = fams[idx % len(fams)]
+                while True:
+                    it = generate_item(fam, seed_cur, ood=False, long_id=True)
+                    seed_cur += 1
+                    if it.spec_hash not in seen_h:
+                        seen_h.add(it.spec_hash)
+                        items.append(it)
+                        break
+        else:
+            items = build_split_items("train_grpo", count=args.count)
+        for idx, item in enumerate(items):
             tasks.append(
                 {
                     "kind": "logtrace",
@@ -100,12 +120,15 @@ def main() -> None:
             )
 
     if args.gsm8k_n > 0:
-        from datasets import load_dataset  # noqa: PLC0415
+        if args.gsm8k_json and args.gsm8k_json.is_file():
+            gsm_rows = json.loads(args.gsm8k_json.read_text(encoding="utf-8"))[: args.gsm8k_n]
+        else:
+            from datasets import load_dataset  # noqa: PLC0415
 
-        gsm_ds = load_dataset("openai/gsm8k", "main", split="train")
-        stride = max(1, len(gsm_ds) // args.gsm8k_n)
-        for i in range(args.gsm8k_n):
-            row = gsm_ds[(i * stride + 5) % len(gsm_ds)]
+            gsm_ds = load_dataset("openai/gsm8k", "main", split="train")
+            stride = max(1, len(gsm_ds) // args.gsm8k_n)
+            gsm_rows = [gsm_ds[(i * stride + 5) % len(gsm_ds)] for i in range(args.gsm8k_n)]
+        for i, row in enumerate(gsm_rows):
             gold = row["answer"].split("####")[-1].strip().replace(",", "")
             prompt = (
                 f"{row['question']}\n"
@@ -124,12 +147,15 @@ def main() -> None:
             )
 
     if args.arc_n > 0:
-        from datasets import load_dataset  # noqa: PLC0415
+        if args.arc_json and args.arc_json.is_file():
+            arc_rows = json.loads(args.arc_json.read_text(encoding="utf-8"))[: args.arc_n]
+        else:
+            from datasets import load_dataset  # noqa: PLC0415
 
-        arc_ds = load_dataset("allenai/ai2_arc", "ARC-Challenge", split="train")
-        stride = max(1, len(arc_ds) // args.arc_n)
-        for i in range(args.arc_n):
-            row = arc_ds[(i * stride + 3) % len(arc_ds)]
+            arc_ds = load_dataset("allenai/ai2_arc", "ARC-Challenge", split="train")
+            stride = max(1, len(arc_ds) // args.arc_n)
+            arc_rows = [arc_ds[(i * stride + 3) % len(arc_ds)] for i in range(args.arc_n)]
+        for i, row in enumerate(arc_rows):
             labels = row["choices"]["label"]
             texts = row["choices"]["text"]
             opts = "\n".join(f"{lbl}. {txt}" for lbl, txt in zip(labels, texts, strict=True))
