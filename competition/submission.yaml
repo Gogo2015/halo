@@ -136,7 +136,7 @@ finetune:
     - "on-policy (self): nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 (Stage 1 LoRA sft500)"
   eval_command: "python logtrace/run_eval.py --backend hf --adapter Gogo2015/nemotron-3.5-lightning-logtrace-lora --set eval_fast --seeds 0 --max-new-tokens 1536 --batch-size 16"
   eval_data: "https://huggingface.co/datasets/Gogo2015/logtrace-nemotron-data"
-  post: ""
+  post: "https://x.com/gauravmitra_/status/2130511162894602428"
 
 # ------------------------------------------------------------------------------------------------------------
 # 6. Best-use tracks                                                               (anything in partner_tracks)
@@ -151,12 +151,13 @@ partner:
 # 7. Which submission is judged, and the rest                                                   (every track)
 # ------------------------------------------------------------------------------------------------------------
 
-final_review: false
-trajectories: []
+final_review: true
+trajectories:
+  - "https://huggingface.co/datasets/Gogo2015/halo-3track-trajectories"
 builds_on:
   - "openai/gsm8k (public train split for general-capability replay & GRPO; test split for regression eval)"
   - "allenai/ai2_arc ARC-Challenge (public train split for general-capability replay & GRPO; test split for regression eval)"
-writeup: ""
+writeup: "https://huggingface.co/spaces/Gogo2015/halo-ft-nemotron-logtrace"
 artifacts:
   - "competition/artifacts/ft-nemotron/dev_selection.json"
   - "competition/artifacts/ft-nemotron/base_test_3seeds.json"
@@ -178,7 +179,7 @@ agents:
     model: "Gemini"
 notes: >-
   Both HuggingFace repositories (Gogo2015/nemotron-3.5-lightning-logtrace-lora and Gogo2015/logtrace-nemotron-data)
-  are currently private and will be made public upon final submission approval. Dev-selection ablation on eval_dev
+  are public on HuggingFace Hub. Dev-selection ablation on eval_dev
   (200 items, seed 0) + GSM8K (120) / ARC-Challenge (160): sft500 = 0.9500 dev / 0.7583 GSM8K / 0.9313 ARC;
   sft546 = 0.9550 dev / 0.7250 GSM8K / 0.9250 ARC; grpo534 alone = 0.8300 dev / 0.7417 GSM8K / 0.9250 ARC (772.0
   avg tokens); soup50 (50/50 sft500+grpo534) = 0.9600 dev / 0.8583 GSM8K / 0.9125 ARC; soup546 (50/50

@@ -2,10 +2,10 @@
 title: Halo ft-nemotron — LogTrace Stateful Log Auditing
 emoji: 🔍
 colorFrom: green
-colorTo: slate
+colorTo: gray
 sdk: static
 pinned: false
-short_description: Nemotron-3.5-Lightning LogTrace: 46.3% -> 95.9% (+49.6pp)
+short_description: "Nemotron-3.5-Lightning LogTrace: 46.3% -> 95.9% (+49.6pp)"
 ---
 
 # Halo Competition Writeup (`ft-nemotron`)
