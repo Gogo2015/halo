@@ -1,7 +1,7 @@
 === SHORT VERSION (<= 280 chars) ===
 +49.7% faster Meta Muse-Glimmer-30B LoRA SFT in Halo (`opt-meta`): 2,396 -> 3,586 tok/s/GPU geomean (up to 1.87x, 9/9 points faster) on 1x H200 + unlocks seq 32k (3,073 tok/s where Base OOMs). Fused Triton kernels, chunked softcap CE, cached BF16 LoRA & selective ckpt.
 
-Writeup: <SPACE_URL_AFTER_PUBLISH>
+Writeup: https://huggingface.co/spaces/Gogo2015/halo-opt-meta-muse-glimmer (Published X post: https://x.com/gauravmitra_/status/2130511162894602428)
 
 === DETAILED VERSION ===
 Just finished `opt-meta` for the White Circle Halo Competition: **1.497x (+49.66%) official geometric mean speedup** on `meta-models/Muse-Glimmer-30B` LoRA SFT (`muse-glimmer-30b-sft-lora-1gpu`, 1x H200, 3 interleaved repeats, 87 launches):
@@ -17,5 +17,5 @@ What changed (4 files, zero sensitive-path or reference-kit edits):
 3. Version-cached BF16 LoRA linear (removes ~1,456 FP32->BF16 casts/step)
 4. Memory-aware selective activation checkpointing on trailing decoder layers (auto-scales to GPU headroom)
 
-Writeup: <SPACE_URL_AFTER_PUBLISH>
+Writeup: https://huggingface.co/spaces/Gogo2015/halo-opt-meta-muse-glimmer (Published X post: https://x.com/gauravmitra_/status/2130511162894602428)
 Code: https://github.com/Gogo2015/halo/tree/opt-meta
